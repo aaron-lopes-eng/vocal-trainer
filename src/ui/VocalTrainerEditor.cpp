@@ -409,19 +409,29 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
 
 void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking, double startOffsetSec)
 {
-    stopTakePlayback();
+    // Stop any current playback cleanly
+    processor.getTakePlayer().pause();
+    processor.getBackingPlayer().pause();
     activePinnedTake = take;
 
     const juce::File wav(take.wavFilePath);
-    if (!processor.getTakePlayer().loadFile(wav, take.name))
-        return;
+    const auto curTake = processor.getTakePlayer().getSnapshot();
+    if (!curTake.loaded || curTake.filePath != take.wavFilePath)
+    {
+        if (!processor.getTakePlayer().loadFile(wav, take.name))
+            return;
+    }
 
-    const double clampedOffset = std::clamp(startOffsetSec, 0.0, std::max(0.0, take.durationSeconds - 0.05));
-    auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(wav));
+    const double actualDur = std::max(take.durationSeconds, processor.getTakePlayer().getSnapshot().durationSeconds);
+    const double clampedOffset = std::clamp(startOffsetSec, 0.0, std::max(0.0, actualDur - 0.05));
     if (!pitchGraph->hasPinnedTake())
+    {
+        auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(wav));
         pitchGraph->setPinnedTake(take.name, pts);
+    }
     vocalMetrics.resetSession();
 
+    playingTakeWithBacking = false;
     if (withBacking && take.backingFilePath.isNotEmpty())
     {
         const juce::File backingFile(take.backingFilePath);
@@ -436,19 +446,23 @@ void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking, double
             processor.getBackingPlayer().setSpeedRatio(take.backingSpeed);
             processor.getBackingPlayer().setPositionSeconds(take.backingStartSeconds + clampedOffset * take.backingSpeed);
             processor.getBackingPlayer().play();
+            playingTakeWithBacking = true;
         }
     }
 
     processor.getTakePlayer().setPositionSeconds(clampedOffset);
     processor.getTakePlayer().play();
+    wasTakePlayingLastFrame = true;
 }
 
 void VocalTrainerEditor::stopTakePlayback()
 {
     const bool wasTakePlaying = processor.getTakePlayer().getSnapshot().playing;
     processor.getTakePlayer().stop();
-    if (wasTakePlaying)
+    if (wasTakePlaying || playingTakeWithBacking)
         processor.getBackingPlayer().pause();
+    playingTakeWithBacking = false;
+    wasTakePlayingLastFrame = false;
 }
 
 void VocalTrainerEditor::openStandaloneAudioSettings()
@@ -522,13 +536,21 @@ void VocalTrainerEditor::timerCallback()
     const double recSec = processor.getTakeRecorder().getRecordingDurationSeconds();
     const float peakAmp = processor.getInputPeakLevel();
 
-    // Smart non-drifting timeline clock: only advances when playing, recording, or actively singing
-    if (pitch.voiced)
+    // Auto-pause synced backing track when take playback naturally reaches its end
+    if (wasTakePlayingLastFrame && !takeSnap.playing && playingTakeWithBacking)
+    {
+        processor.getBackingPlayer().pause();
+        playingTakeWithBacking = false;
+    }
+    wasTakePlayingLastFrame = takeSnap.playing;
+
+    // Smart non-drifting timeline clock: only advances while running an exercise, recording, or actively singing
+    if (pitch.voiced && !takeSnap.playing)
         voiceActivityTailSec = 0.35;
     else
         voiceActivityTailSec = std::max(0.0, voiceActivityTailSec - dtSec);
 
-    const bool timelineAdvancing = sched.playing || songSnap.playing || isRec || voiceActivityTailSec > 0.0;
+    const bool timelineAdvancing = sched.playing || isRec || (voiceActivityTailSec > 0.0);
     if (timelineAdvancing && !pitchGraph->hasPinnedTake())
         graphTimeSec += dtSec;
 

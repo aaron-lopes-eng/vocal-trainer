@@ -66,6 +66,7 @@ private:
     struct TracePoint
     {
         double timeSec = 0.0;
+        double songTimeSec = -1.0; // Synced backing track timestamp when sung along to a song
         double midiNote = 0.0;
         double centsError = 0.0;
         float peakAmp = 0.0f;
@@ -108,7 +109,8 @@ private:
     // 2D Viewport (vertical pitch + horizontal time)
     double centerMidi = 57.0;
     double visibleSemitones = 28.0;
-    double viewTimeOffsetSec = 0.0;   // 0.0 = live follow; < 0 = past; > 0 = future
+    double viewTimeOffsetSec = 0.0;   // Live mode: 0.0 = live follow; < 0 = past; > 0 = future
+    double takeViewLeftSec = 0.0;     // Pinned-take mode: absolute seconds at left edge of graph
     double visibleSeconds = 8.4;      // Horizontal zoom span in seconds
     double manualScrollHoldSec = 0.0;
 
@@ -118,6 +120,7 @@ private:
     juce::Point<float> panStartMouse;
     double panStartCenterMidi = 57.0;
     double panStartTimeOffset = 0.0;
+    double panStartTakeLeftSec = 0.0;
 
     // Interactive piano preview tracking
     int pressedPianoMidi = -1;
@@ -140,6 +143,8 @@ private:
     float midiToY(double midi, juce::Rectangle<float> graphArea) const noexcept;
     int yToMidi(float y, juce::Rectangle<float> graphArea) const noexcept;
     float relSecToX(double relSec, juce::Rectangle<float> graphArea) const noexcept;
+    float takeSecToX(double absSec, juce::Rectangle<float> graphArea) const noexcept;
+    double xToTakeSec(float x, juce::Rectangle<float> graphArea) const noexcept;
 
     static bool isBlackKey(int midi) noexcept;
     bool isMidiInHighlightScale(int midi) const noexcept;

@@ -51,6 +51,8 @@ private:
 
     // Currently pinned take for click-to-play seek on piano roll
     TakeItem activePinnedTake;
+    bool wasTakePlayingLastFrame = false;
+    bool playingTakeWithBacking = false;
 
     // Smart non-drifting timeline clock (only advances while playing, recording, or singing)
     double graphTimeSec = 0.0;
