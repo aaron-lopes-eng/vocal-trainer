@@ -20,7 +20,10 @@ public:
     void updateState(const BackingTrackSnapshot& snap,
                      const juce::String& sourceUrl,
                      bool isRecording,
-                     double recordingSeconds);
+                     double recordingSeconds,
+                     bool hasTakeRegion = false,
+                     double takeStartSec = 0.0,
+                     double takeEndSec = 0.0);
 
     std::function<void()> onRestart;
     std::function<void(double deltaSec)> onSkip;
@@ -45,6 +48,9 @@ private:
     juce::String latestSourceUrl;
     bool latestRecording = false;
     double latestRecSeconds = 0.0;
+    bool latestHasTakeRegion = false;
+    double latestTakeStartSec = 0.0;
+    double latestTakeEndSec = 0.0;
     bool scrubbingTimeline = false;
 
     juce::Rectangle<float> timelineRect;

@@ -53,6 +53,7 @@ private:
     TakeItem activePinnedTake;
     bool wasTakePlayingLastFrame = false;
     bool playingTakeWithBacking = false;
+    bool pauseBackingWhenTakeEnds = false;
 
     // Smart non-drifting timeline clock (only advances while playing, recording, or singing)
     double graphTimeSec = 0.0;
@@ -80,6 +81,11 @@ private:
     void toggleTakeRecording(bool withBackingTrack);
     void playTake(const TakeItem& take, bool withBacking, double startOffsetSec = 0.0);
     void stopTakePlayback();
+    bool isPinnedTakeLinkedToCurrentBacking() const;
+    double getPinnedTakeDuration() const;
+    double backingSecToTakeSec(double backingSec) const;
+    void seekBackingAndSyncTake(double backingSec);
+    void toggleStudioPlayPause();
     void openStandaloneAudioSettings();
     void reloadActiveSelection();
     void applyLanguageChange(Language newPref);

@@ -71,12 +71,18 @@ void SongTransportBar::refreshLanguage()
 void SongTransportBar::updateState(const BackingTrackSnapshot& snap,
                                    const juce::String& sourceUrl,
                                    bool isRecording,
-                                   double recordingSeconds)
+                                   double recordingSeconds,
+                                   bool hasTakeRegion,
+                                   double takeStartSec,
+                                   double takeEndSec)
 {
     latestSnap = snap;
     latestSourceUrl = sourceUrl;
     latestRecording = isRecording;
     latestRecSeconds = recordingSeconds;
+    latestHasTakeRegion = hasTakeRegion;
+    latestTakeStartSec = takeStartSec;
+    latestTakeEndSec = takeEndSec;
 
     const bool hasTrack = snap.loaded;
     restartBtn.setEnabled(hasTrack);
@@ -219,6 +225,18 @@ void SongTransportBar::paint(juce::Graphics& g)
             g.setColour(loopCol);
             g.fillRect(xA - 1.0f, timelineRect.getY() - 2.0f, 2.0f, timelineRect.getHeight() + 4.0f);
             g.fillRect(xB - 1.0f, timelineRect.getY() - 2.0f, 2.0f, timelineRect.getHeight() + 4.0f);
+        }
+
+        // Recorded take clip indicator (shows where the pinned take lives on this backing track)
+        if (latestHasTakeRegion && latestTakeEndSec > latestTakeStartSec + 0.05)
+        {
+            const float tx0 = timelineRect.getX() + static_cast<float>(std::clamp(latestTakeStartSec / dur, 0.0, 1.0)) * w;
+            const float tx1 = timelineRect.getX() + static_cast<float>(std::clamp(latestTakeEndSec / dur, 0.0, 1.0)) * w;
+            const float clipW = std::max(4.0f, tx1 - tx0);
+            g.setColour(theme::pitchGood.withAlpha(0.42f));
+            g.fillRoundedRectangle(tx0, timelineRect.getY() + 1.0f, clipW, timelineRect.getHeight() - 2.0f, 3.0f);
+            g.setColour(theme::pitchGood.withAlpha(0.95f));
+            g.fillRect(tx0, timelineRect.getBottom() - 3.0f, clipW, 3.0f);
         }
 
         // Progress fill

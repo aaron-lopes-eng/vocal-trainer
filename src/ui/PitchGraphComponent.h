@@ -32,11 +32,17 @@ public:
     void setMetrics(const VocalMetricsSnapshot& metrics);
     void setSongModeStatus(bool active, const BackingTrackSnapshot& songSnap);
     void setScaleHighlight(int rootPitchClass, bool isMinor);
-    void setPinnedTake(const juce::String& takeTitle, const std::vector<RecordedPitchPoint>& points);
+    void setPinnedTake(const juce::String& takeTitle,
+                       const std::vector<RecordedPitchPoint>& points,
+                       double songStartOffsetSec = 0.0,
+                       double knownDurationSec = 0.0);
     void clearPinnedTake();
     bool hasPinnedTake() const noexcept { return !playbackTakeTrace.empty(); }
     void setTakeOverlay(const std::vector<RecordedPitchPoint>& points, bool isGhost);
     void updateTakePlaybackPosition(bool playing, double posSec);
+    void seekPinnedTakeView(double takeSec, bool recenterViewport = true);
+    void scrollLiveTraceToSongTime(double songSec);
+    double getPinnedTakeCursorSec() const noexcept { return pinnedTakeCursorSec; }
     void clearTrace();
     void clearAll();
     void refreshLanguage();
@@ -97,6 +103,8 @@ private:
     juce::String pinnedTakeTitle;
     double pinnedTakeDurationSec = 0.0;
     double pinnedTakeCursorSec = 0.0;
+    double pinnedTakeTimeOffsetSec = 0.0; // Backing track start offset for ruler display
+    bool takeAutoFollow = true;           // False while user manually scrolled horizontally
     std::vector<RecordedPitchPoint> ghostTakeTrace;
     bool takePlaying = false;
     double takePlaybackPosSec = 0.0;
@@ -132,6 +140,13 @@ private:
     juce::TextButton clearRollBtn;
     juce::TextButton resetMetricsBtn;
     bool updatingScrollBars = false;
+    bool scrollBarsInitialized = false;
+    double lastVStart = -1.0;
+    double lastVSize = -1.0;
+    double lastHMin = 0.0;
+    double lastHMax = 0.0;
+    double lastHStart = -1.0;
+    double lastHSize = -1.0;
 
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
     void clampViewport() noexcept;
