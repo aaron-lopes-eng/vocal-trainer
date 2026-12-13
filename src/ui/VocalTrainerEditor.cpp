@@ -20,6 +20,8 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     pitchDetector.prepare(preparedSampleRate);
     pitchDetector.setNoiseGateDb(processor.getLibrary().getProfile().noiseGateDb);
     startTimeSeconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    lastTimerWallSec = startTimeSeconds;
+    graphTimeSec = 0.0;
 
     topBar = std::make_unique<TopMeterBar>(isStandalone);
     sidebar = std::make_unique<RoutineSidebar>(processor.getLibrary(),
@@ -48,7 +50,22 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     pitchGraph->onClearRollClicked = [this]
     {
         stopTakePlayback();
+        activePinnedTake = TakeItem{};
         vocalMetrics.resetSession();
+    };
+    pitchGraph->onTimelineClickPlay = [this](double targetSec, bool isPinnedTake)
+    {
+        if (isPinnedTake && activePinnedTake.wavFilePath.isNotEmpty())
+        {
+            const bool wantBacking = sidebar->getStudioPanel().isWithBackingEnabled();
+            playTake(activePinnedTake, wantBacking, targetSec);
+        }
+        else if (!isPinnedTake && processor.getBackingPlayer().getSnapshot().loaded)
+        {
+            stopTakePlayback();
+            processor.getBackingPlayer().setPositionSeconds(targetSec);
+            processor.getBackingPlayer().play();
+        }
     };
 
     // Wire RoutineSidebar (always clears piano roll cleanly when switching tabs!)
@@ -143,12 +160,14 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     };
     studio.onTakeSelectedForPreview = [this](const TakeItem& take)
     {
+        activePinnedTake = take;
         auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(juce::File(take.wavFilePath)));
         pitchGraph->setPinnedTake(take.name, pts);
     };
     studio.onPlayTakeRequested = [this](const TakeItem& take, bool withBacking)
     {
-        playTake(take, withBacking);
+        activePinnedTake = take;
+        playTake(take, withBacking, 0.0);
     };
     studio.onStopTakeRequested = [this] { stopTakePlayback(); };
 
@@ -336,6 +355,7 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
             sidebar->getStudioPanel().refreshTakesList();
 
             // Pin the recorded take's pitch trace onto the piano roll until user hits Clear Roll!
+            activePinnedTake = item;
             auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(juce::File(item.wavFilePath)));
             pitchGraph->setPinnedTake(item.name, pts);
         }
@@ -345,6 +365,7 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
     else
     {
         stopTakePlayback();
+        activePinnedTake = TakeItem{};
         pitchGraph->clearPinnedTake();
         pitchGraph->clearTrace();
         juce::String context = "Free Sing";
@@ -386,16 +407,19 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
     }
 }
 
-void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking)
+void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking, double startOffsetSec)
 {
     stopTakePlayback();
+    activePinnedTake = take;
 
     const juce::File wav(take.wavFilePath);
     if (!processor.getTakePlayer().loadFile(wav, take.name))
         return;
 
+    const double clampedOffset = std::clamp(startOffsetSec, 0.0, std::max(0.0, take.durationSeconds - 0.05));
     auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(wav));
-    pitchGraph->setPinnedTake(take.name, pts);
+    if (!pitchGraph->hasPinnedTake())
+        pitchGraph->setPinnedTake(take.name, pts);
     vocalMetrics.resetSession();
 
     if (withBacking && take.backingFilePath.isNotEmpty())
@@ -410,12 +434,12 @@ void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking)
             processor.getBackingPlayer().setLoopEnabled(false);
             processor.getBackingPlayer().setTransposeSemitones(take.backingTranspose);
             processor.getBackingPlayer().setSpeedRatio(take.backingSpeed);
-            processor.getBackingPlayer().setPositionSeconds(take.backingStartSeconds);
+            processor.getBackingPlayer().setPositionSeconds(take.backingStartSeconds + clampedOffset * take.backingSpeed);
             processor.getBackingPlayer().play();
         }
     }
 
-    processor.getTakePlayer().setPositionSeconds(0.0);
+    processor.getTakePlayer().setPositionSeconds(clampedOffset);
     processor.getTakePlayer().play();
 }
 
@@ -490,21 +514,35 @@ void VocalTrainerEditor::timerCallback()
     const SchedulerSnapshot sched = processor.getScheduler().getSnapshot(pastSec, futureSec);
     const BackingTrackSnapshot songSnap = processor.getBackingPlayer().getSnapshot();
     const BackingTrackSnapshot takeSnap = processor.getTakePlayer().getSnapshot();
-    const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001 - startTimeSeconds;
+    const double wallSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const double dtSec = std::clamp(wallSec - lastTimerWallSec, 0.0, 0.1);
+    lastTimerWallSec = wallSec;
+
     const bool isRec = processor.getTakeRecorder().isRecording();
     const double recSec = processor.getTakeRecorder().getRecordingDurationSeconds();
+    const float peakAmp = processor.getInputPeakLevel();
 
-    // Update vocal metrics & record synced pitch sample when recording
-    const bool hasTarget = sched.hasActiveTarget && !studioModeActive;
-    vocalMetrics.pushMeasurement(nowSec, pitch, hasTarget, sched.activeTargetMidi);
+    // Smart non-drifting timeline clock: only advances when playing, recording, or actively singing
+    if (pitch.voiced)
+        voiceActivityTailSec = 0.35;
+    else
+        voiceActivityTailSec = std::max(0.0, voiceActivityTailSec - dtSec);
+
+    const bool timelineAdvancing = sched.playing || songSnap.playing || isRec || voiceActivityTailSec > 0.0;
+    if (timelineAdvancing && !pitchGraph->hasPinnedTake())
+        graphTimeSec += dtSec;
+
+    // Update vocal metrics & record synced pitch + waveform amplitude sample when recording
+    const bool hasTarget = sched.hasActiveTarget && !studioModeActive && !takeSnap.playing;
+    vocalMetrics.pushMeasurement(wallSec - startTimeSeconds, pitch, hasTarget, sched.activeTargetMidi);
     if (isRec)
     {
         const double centsErr = hasTarget ? (pitch.midiNote - sched.activeTargetMidi) * 100.0 : pitch.centsOff;
-        processor.getTakeRecorder().appendPitchSample(pitch.midiNote, centsErr, pitch.voiced);
+        processor.getTakeRecorder().appendPitchSample(pitch.midiNote, centsErr, pitch.voiced, peakAmp);
     }
 
     topBar->updateReadout(pitch,
-                          processor.getInputPeakLevel(),
+                          peakAmp,
                           processor.getLibrary().getProfile().noiseGateDb,
                           sched,
                           studioModeActive && songSnap.loaded,
@@ -525,7 +563,7 @@ void VocalTrainerEditor::timerCallback()
         pitchGraph->setMetrics(vocalMetrics.getSnapshot());
         pitchGraph->setSongModeStatus(studioModeActive && songSnap.loaded, songSnap);
         pitchGraph->updateTakePlaybackPosition(takeSnap.playing, takeSnap.positionSeconds);
-        pitchGraph->pushFrame(nowSec, pitch, sched);
+        pitchGraph->pushFrame(graphTimeSec, pitch, sched, peakAmp, isRec, timelineAdvancing);
     }
 }
 
@@ -545,8 +583,20 @@ bool VocalTrainerEditor::keyPressed(const juce::KeyPress& key)
     {
         if (studioModeActive)
         {
-            stopTakePlayback();
-            processor.getBackingPlayer().togglePlayPause();
+            if (processor.getTakePlayer().isPlaying())
+            {
+                stopTakePlayback();
+            }
+            else if (pitchGraph->hasPinnedTake() && activePinnedTake.wavFilePath.isNotEmpty()
+                     && !processor.getBackingPlayer().isPlaying())
+            {
+                playTake(activePinnedTake, sidebar->getStudioPanel().isWithBackingEnabled(), 0.0);
+            }
+            else
+            {
+                stopTakePlayback();
+                processor.getBackingPlayer().togglePlayPause();
+            }
         }
         else
         {

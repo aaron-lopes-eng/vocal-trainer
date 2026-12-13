@@ -80,9 +80,13 @@ void PitchGraphComponent::setPinnedTake(const juce::String& takeTitle, const std
 {
     pinnedTakeTitle = takeTitle;
     playbackTakeTrace = points;
-    // Clear live scroll trace so the pinned take is displayed cleanly without doubling
+    pinnedTakeDurationSec = points.empty() ? 0.0 : std::max(0.1, points.back().timeSec);
+    pinnedTakeCursorSec = 0.0;
     trace.clear();
-    viewTimeOffsetSec = 0.0;
+    // Position view cleanly from the start of the take so notes stay completely still
+    viewTimeOffsetSec = (pinnedTakeDurationSec > visibleSeconds * 0.45)
+                            ? (visibleSeconds * 0.40)
+                            : (pinnedTakeDurationSec * 0.45);
     clampViewport();
     syncScrollBars();
     repaint();
@@ -92,6 +96,10 @@ void PitchGraphComponent::clearPinnedTake()
 {
     pinnedTakeTitle.clear();
     playbackTakeTrace.clear();
+    pinnedTakeDurationSec = 0.0;
+    pinnedTakeCursorSec = 0.0;
+    takePlaying = false;
+    takePlaybackPosSec = 0.0;
     repaint();
 }
 
@@ -109,6 +117,10 @@ void PitchGraphComponent::clearAll()
     trace.clear();
     pinnedTakeTitle.clear();
     playbackTakeTrace.clear();
+    pinnedTakeDurationSec = 0.0;
+    pinnedTakeCursorSec = 0.0;
+    takePlaying = false;
+    takePlaybackPosSec = 0.0;
     ghostTakeTrace.clear();
     viewTimeOffsetSec = 0.0;
     syncScrollBars();
@@ -119,6 +131,12 @@ void PitchGraphComponent::updateTakePlaybackPosition(bool playing, double posSec
 {
     takePlaying = playing;
     takePlaybackPosSec = posSec;
+    if (playing)
+    {
+        pinnedTakeCursorSec = posSec;
+        if (!isPanning)
+            viewTimeOffsetSec = 0.0;
+    }
 }
 
 void PitchGraphComponent::setUserProfile(const UserProfile& profile)
@@ -213,29 +231,43 @@ void PitchGraphComponent::scrollBarMoved(juce::ScrollBar* bar, double newRangeSt
     repaint();
 }
 
-void PitchGraphComponent::pushFrame(double nowSec, const PitchResult& pitch, const SchedulerSnapshot& sched)
+void PitchGraphComponent::pushFrame(double graphTimeSec,
+                                    const PitchResult& pitch,
+                                    const SchedulerSnapshot& sched,
+                                    float inputPeakAmp,
+                                    bool recordingActive,
+                                    bool timelineAdvancing)
 {
-    latestNowSec = nowSec;
     latestPitch = pitch;
     latestSched = sched;
+    isRecordingNow = recordingActive;
 
-    TracePoint pt;
-    pt.timeSec = nowSec;
-    pt.voiced = pitch.voiced;
-    pt.midiNote = pitch.midiNote;
-    pt.hasTarget = sched.hasActiveTarget;
-    if (pitch.voiced)
+    // Only advance the live trace timeline when playing, recording, or actively singing
+    // (stops the piano roll from drifting away forever when stopped/idle!)
+    if (timelineAdvancing && playbackTakeTrace.empty())
     {
-        pt.centsError = sched.hasActiveTarget
-                            ? (pitch.midiNote - sched.activeTargetMidi) * 100.0
-                            : pitch.centsOff;
+        latestNowSec = graphTimeSec;
+
+        TracePoint pt;
+        pt.timeSec = graphTimeSec;
+        pt.voiced = pitch.voiced;
+        pt.midiNote = pitch.midiNote;
+        pt.peakAmp = std::clamp(inputPeakAmp, 0.0f, 1.0f);
+        pt.hasTarget = sched.hasActiveTarget;
+        pt.recorded = recordingActive;
+        if (pitch.voiced)
+        {
+            pt.centsError = sched.hasActiveTarget
+                                ? (pitch.midiNote - sched.activeTargetMidi) * 100.0
+                                : pitch.centsOff;
+        }
+
+        trace.push_back(pt);
+
+        const double cutoff = graphTimeSec - (kMaxPastHistorySec + 2.0);
+        while (!trace.empty() && trace.front().timeSec < cutoff)
+            trace.pop_front();
     }
-
-    trace.push_back(pt);
-
-    const double cutoff = nowSec - (kMaxPastHistorySec + 2.0);
-    while (!trace.empty() && trace.front().timeSec < cutoff)
-        trace.pop_front();
 
     // Gently track active exercise key center unless user manually scrolled/panned
     if (manualScrollHoldSec > 0.0)
@@ -258,7 +290,7 @@ juce::Rectangle<float> PitchGraphComponent::getPianoArea() const noexcept
 {
     return juce::Rectangle<float>(0.0f, 0.0f,
                                   static_cast<float>(kPianoWidth),
-                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize)));
+                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize - kWaveformLaneHeight)));
 }
 
 juce::Rectangle<float> PitchGraphComponent::getGraphArea() const noexcept
@@ -266,7 +298,7 @@ juce::Rectangle<float> PitchGraphComponent::getGraphArea() const noexcept
     return juce::Rectangle<float>(static_cast<float>(kPianoWidth),
                                   0.0f,
                                   static_cast<float>(std::max(1, getWidth() - kPianoWidth - kScrollBarSize)),
-                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize)));
+                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize - kWaveformLaneHeight)));
 }
 
 void PitchGraphComponent::resized()
@@ -274,7 +306,7 @@ void PitchGraphComponent::resized()
     const int w = getWidth();
     const int h = getHeight();
     const int graphW = std::max(1, w - kPianoWidth - kScrollBarSize);
-    const int graphH = std::max(1, h - kScrollBarSize);
+    const int graphH = std::max(1, h - kScrollBarSize - kWaveformLaneHeight);
 
     vScroll.setBounds(w - kScrollBarSize, 0, kScrollBarSize, graphH);
     hScroll.setBounds(kPianoWidth, h - kScrollBarSize, graphW, kScrollBarSize);
@@ -340,6 +372,10 @@ void PitchGraphComponent::paint(juce::Graphics& g)
 
     const auto pianoArea = getPianoArea();
     const auto graphArea = getGraphArea();
+    const auto waveArea = juce::Rectangle<float>(graphArea.getX(),
+                                                 graphArea.getBottom(),
+                                                 graphArea.getWidth(),
+                                                 static_cast<float>(kWaveformLaneHeight));
 
     {
         juce::Graphics::ScopedSaveState clipState(g);
@@ -352,12 +388,91 @@ void PitchGraphComponent::paint(juce::Graphics& g)
         drawMetricsPill(g, graphArea);
     }
 
+    {
+        juce::Graphics::ScopedSaveState clipWave(g);
+        g.reduceClipRegion(waveArea.toNearestInt());
+        drawWaveformLane(g, waveArea);
+    }
+
     drawPianoStrip(g, pianoArea);
+
+    // Left waveform label strip beneath piano
+    auto waveLabelRect = juce::Rectangle<float>(0.0f, waveArea.getY(), static_cast<float>(kPianoWidth), waveArea.getHeight());
+    g.setColour(theme::bgPanel);
+    g.fillRect(waveLabelRect);
+    g.setColour(theme::borderSubtle);
+    g.drawHorizontalLine(static_cast<int>(waveLabelRect.getY()), 0.0f, static_cast<float>(getWidth()));
+    g.drawVerticalLine(kPianoWidth - 1, waveLabelRect.getY(), waveLabelRect.getBottom());
+
+    g.setColour(isRecordingNow ? theme::pitchOff : theme::textSecondary);
+    g.setFont(theme::makeFont(9.5f, true));
+    g.drawText(isRecordingNow ? "REC WAV" : "WAVE", waveLabelRect.toNearestInt(), juce::Justification::centred);
 
     // Subtle corner fills around scrollbars
     g.setColour(theme::bgPanel);
     g.fillRect(0, getHeight() - kScrollBarSize, kPianoWidth, kScrollBarSize);
-    g.fillRect(getWidth() - kScrollBarSize, getHeight() - kScrollBarSize, kScrollBarSize, kScrollBarSize);
+    g.fillRect(getWidth() - kScrollBarSize, static_cast<int>(waveArea.getY()), kScrollBarSize, kWaveformLaneHeight + kScrollBarSize);
+}
+
+void PitchGraphComponent::drawWaveformLane(juce::Graphics& g, juce::Rectangle<float> waveArea) const
+{
+    // Reaper-style dark audio item lane
+    g.setColour(isRecordingNow ? juce::Colour(0xff1c1118) : juce::Colour(0xff0d121d));
+    g.fillRect(waveArea);
+
+    const float cy = waveArea.getCentreY();
+    const float maxHalfH = (waveArea.getHeight() * 0.44f);
+
+    // Subtle center zero line & -12dB lines
+    g.setColour(theme::borderSubtle.withAlpha(0.55f));
+    g.drawHorizontalLine(static_cast<int>(std::round(cy)), waveArea.getX(), waveArea.getRight());
+    g.setColour(theme::borderSubtle.withAlpha(0.22f));
+    g.drawHorizontalLine(static_cast<int>(std::round(cy - maxHalfH * 0.5f)), waveArea.getX(), waveArea.getRight());
+    g.drawHorizontalLine(static_cast<int>(std::round(cy + maxHalfH * 0.5f)), waveArea.getX(), waveArea.getRight());
+
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double rightRel = leftRel + visibleSeconds;
+    const float barW = std::max(1.8f, static_cast<float>(waveArea.getWidth() / std::max(1.0, visibleSeconds * 55.0)));
+
+    auto drawBar = [&](double relSec, float peakAmp, juce::Colour col)
+    {
+        if (relSec < leftRel - 0.1 || relSec > rightRel + 0.1)
+            return;
+        const float x = relSecToX(relSec, waveArea);
+        // Mild visual boost so normal vocal levels look full and clear like Reaper peaks
+        const float scaled = std::clamp(std::sqrt(std::max(0.0f, peakAmp)) * 1.12f, 0.0f, 1.0f);
+        const float h = std::max(1.2f, scaled * maxHalfH);
+        g.setColour(col.withAlpha(0.45f));
+        g.fillRect(x - barW * 0.5f, cy - h, barW, h * 2.0f);
+        g.setColour(col.withAlpha(0.92f));
+        g.fillRect(x - barW * 0.5f, cy - h * 0.65f, barW, h * 1.3f);
+    };
+
+    if (!playbackTakeTrace.empty())
+    {
+        const double anchor = takePlaying ? takePlaybackPosSec : pinnedTakeCursorSec;
+        for (const auto& pt : playbackTakeTrace)
+        {
+            const float amp = (pt.peakAmp > 0.001f) ? pt.peakAmp : (pt.voiced ? 0.22f : 0.01f);
+            drawBar(pt.timeSec - anchor, amp, theme::accentCyan);
+        }
+    }
+    else
+    {
+        for (const auto& pt : trace)
+        {
+            const auto col = pt.recorded ? theme::pitchOff : (pt.voiced ? theme::pitchGood : theme::accentCyan.withAlpha(0.55f));
+            drawBar(pt.timeSec - latestNowSec, pt.peakAmp, col);
+        }
+    }
+
+    // Playhead vertical line continues through waveform lane
+    const float nowX = relSecToX(0.0, waveArea);
+    if (nowX >= waveArea.getX() - 2.0f && nowX <= waveArea.getRight() + 2.0f)
+    {
+        g.setColour(isRecordingNow ? theme::pitchOff : theme::accentCyan);
+        g.drawVerticalLine(static_cast<int>(std::round(nowX)), waveArea.getY(), waveArea.getBottom());
+    }
 }
 
 void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<float> graphArea) const
@@ -397,24 +512,58 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
     const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
     const double rightRel = leftRel + visibleSeconds;
     const int tickStep = (visibleSeconds > 15.0) ? 2 : 1;
-    const int firstSec = static_cast<int>(std::floor(leftRel / tickStep)) * tickStep;
-    const int lastSec = static_cast<int>(std::ceil(rightRel / tickStep)) * tickStep;
+
+    const bool hasPinned = !playbackTakeTrace.empty();
+    const bool showAbsoluteTime = hasPinned || (songModeActive && latestSongSnap.loaded);
+    const double absAnchorSec = hasPinned
+                                    ? (takePlaying ? takePlaybackPosSec : pinnedTakeCursorSec)
+                                    : latestSongSnap.positionSeconds;
 
     g.setFont(theme::makeFont(9.5f));
-    for (int sec = firstSec; sec <= lastSec; sec += tickStep)
+    if (showAbsoluteTime)
     {
-        if (sec == 0) continue;
-        const float x = relSecToX(static_cast<double>(sec), graphArea);
-        if (x < graphArea.getX() || x > graphArea.getRight())
-            continue;
+        const double absLeft = absAnchorSec + leftRel;
+        const double absRight = absAnchorSec + rightRel;
+        const int firstAbs = std::max(0, static_cast<int>(std::floor(absLeft / tickStep)) * tickStep);
+        const int lastAbs = static_cast<int>(std::ceil(absRight / tickStep)) * tickStep;
 
-        g.setColour(theme::borderSubtle.withAlpha((sec % 5 == 0) ? 0.38f : 0.20f));
-        g.drawVerticalLine(static_cast<int>(std::round(x)), graphArea.getY(), graphArea.getBottom());
+        for (int absSec = firstAbs; absSec <= lastAbs; absSec += tickStep)
+        {
+            const float x = relSecToX(static_cast<double>(absSec) - absAnchorSec, graphArea);
+            if (x < graphArea.getX() || x > graphArea.getRight())
+                continue;
 
-        const juce::String lbl = (sec > 0 ? "+" : "") + juce::String(sec) + "s";
-        g.setColour(theme::textMuted.withAlpha(0.75f));
-        g.drawText(lbl, static_cast<int>(x) - 18, static_cast<int>(graphArea.getBottom()) - 15, 36, 13,
-                   juce::Justification::centred);
+            g.setColour(theme::borderSubtle.withAlpha((absSec % 5 == 0) ? 0.38f : 0.20f));
+            g.drawVerticalLine(static_cast<int>(std::round(x)), graphArea.getY(), graphArea.getBottom());
+
+            const int m = absSec / 60;
+            const int s = absSec % 60;
+            const juce::String lbl = juce::String(m) + ":" + juce::String(s).paddedLeft('0', 2);
+            g.setColour(theme::textMuted.withAlpha(0.80f));
+            g.drawText(lbl, static_cast<int>(x) - 18, static_cast<int>(graphArea.getBottom()) - 15, 36, 13,
+                       juce::Justification::centred);
+        }
+    }
+    else
+    {
+        const int firstSec = static_cast<int>(std::floor(leftRel / tickStep)) * tickStep;
+        const int lastSec = static_cast<int>(std::ceil(rightRel / tickStep)) * tickStep;
+
+        for (int sec = firstSec; sec <= lastSec; sec += tickStep)
+        {
+            if (sec == 0) continue;
+            const float x = relSecToX(static_cast<double>(sec), graphArea);
+            if (x < graphArea.getX() || x > graphArea.getRight())
+                continue;
+
+            g.setColour(theme::borderSubtle.withAlpha((sec % 5 == 0) ? 0.38f : 0.20f));
+            g.drawVerticalLine(static_cast<int>(std::round(x)), graphArea.getY(), graphArea.getBottom());
+
+            const juce::String lbl = (sec > 0 ? "+" : "") + juce::String(sec) + "s";
+            g.setColour(theme::textMuted.withAlpha(0.75f));
+            g.drawText(lbl, static_cast<int>(x) - 18, static_cast<int>(graphArea.getBottom()) - 15, 36, 13,
+                       juce::Justification::centred);
+        }
     }
 
     // Vocal range & passaggio boundary lines
@@ -595,10 +744,10 @@ void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<fl
         drawCurve(ghostTakeTrace, anchor, false, theme::passaggioLine.withAlpha(0.55f), 2.2f);
     }
 
-    // Pinned / playing recorded take stays visible on the piano roll until user hits Clear Roll!
+    // Pinned / playing recorded take stays completely stationary at pinnedTakeCursorSec until cleared!
     if (!playbackTakeTrace.empty())
     {
-        const double anchor = takePlaying ? takePlaybackPosSec : playbackTakeTrace.back().timeSec;
+        const double anchor = takePlaying ? takePlaybackPosSec : pinnedTakeCursorSec;
         drawCurve(playbackTakeTrace, anchor, true, theme::pitchWarn, 2.6f);
     }
 }
@@ -869,8 +1018,9 @@ void PitchGraphComponent::drawPianoStrip(juce::Graphics& g, juce::Rectangle<floa
 
 void PitchGraphComponent::mouseMove(const juce::MouseEvent& e)
 {
-    if (getGraphArea().contains(e.position))
-        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    auto interactiveTimeline = getGraphArea().withBottom(static_cast<float>(getHeight() - kScrollBarSize));
+    if (interactiveTimeline.contains(e.position))
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
     else if (getPianoArea().contains(e.position))
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     else
@@ -880,7 +1030,7 @@ void PitchGraphComponent::mouseMove(const juce::MouseEvent& e)
 void PitchGraphComponent::mouseDown(const juce::MouseEvent& e)
 {
     const auto pianoArea = getPianoArea();
-    const auto graphArea = getGraphArea();
+    const auto interactiveTimeline = getGraphArea().withBottom(static_cast<float>(getHeight() - kScrollBarSize));
 
     if (pianoArea.contains(e.position))
     {
@@ -890,9 +1040,10 @@ void PitchGraphComponent::mouseDown(const juce::MouseEvent& e)
             onPianoKeyTriggered(midi, true);
         repaint();
     }
-    else if (graphArea.contains(e.position))
+    else if (interactiveTimeline.contains(e.position))
     {
         isPanning = true;
+        didDragPan = false;
         panStartMouse = e.position;
         panStartCenterMidi = centerMidi;
         panStartTimeOffset = viewTimeOffsetSec;
@@ -921,10 +1072,13 @@ void PitchGraphComponent::mouseDrag(const juce::MouseEvent& e)
 
     if (isPanning)
     {
-        const auto graphArea = getGraphArea();
         const float dx = e.position.x - panStartMouse.x;
         const float dy = e.position.y - panStartMouse.y;
+        if (!didDragPan && std::hypot(dx, dy) < 4.5f)
+            return;
 
+        didDragPan = true;
+        const auto graphArea = getGraphArea();
         viewTimeOffsetSec = panStartTimeOffset - (static_cast<double>(dx) / std::max(1.0f, graphArea.getWidth())) * visibleSeconds;
         centerMidi = panStartCenterMidi + (static_cast<double>(dy) / std::max(1.0f, graphArea.getHeight())) * visibleSemitones;
         manualScrollHoldSec = 8.0;
@@ -935,7 +1089,7 @@ void PitchGraphComponent::mouseDrag(const juce::MouseEvent& e)
     }
 }
 
-void PitchGraphComponent::mouseUp(const juce::MouseEvent&)
+void PitchGraphComponent::mouseUp(const juce::MouseEvent& e)
 {
     if (pressedPianoMidi >= 0)
     {
@@ -944,7 +1098,42 @@ void PitchGraphComponent::mouseUp(const juce::MouseEvent&)
         pressedPianoMidi = -1;
         repaint();
     }
+
+    if (isPanning && !didDragPan && onTimelineClickPlay)
+    {
+        const auto graphArea = getGraphArea();
+        const auto interactiveTimeline = graphArea.withBottom(static_cast<float>(getHeight() - kScrollBarSize));
+        if (interactiveTimeline.contains(e.position))
+        {
+            const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+            const double normX = static_cast<double>(e.position.x - graphArea.getX()) / std::max(1.0, static_cast<double>(graphArea.getWidth()));
+            const double clickedRelSec = leftRel + normX * visibleSeconds;
+
+            if (!playbackTakeTrace.empty())
+            {
+                const double anchor = takePlaying ? takePlaybackPosSec : pinnedTakeCursorSec;
+                const double targetSec = std::clamp(anchor + clickedRelSec, 0.0, std::max(0.0, pinnedTakeDurationSec - 0.05));
+                pinnedTakeCursorSec = targetSec;
+                viewTimeOffsetSec = 0.0;
+                clampViewport();
+                syncScrollBars();
+                onTimelineClickPlay(targetSec, true);
+                repaint();
+            }
+            else if (songModeActive && latestSongSnap.loaded)
+            {
+                const double targetSec = std::clamp(latestSongSnap.positionSeconds + clickedRelSec, 0.0, std::max(0.0, latestSongSnap.durationSeconds - 0.05));
+                viewTimeOffsetSec = 0.0;
+                clampViewport();
+                syncScrollBars();
+                onTimelineClickPlay(targetSec, false);
+                repaint();
+            }
+        }
+    }
+
     isPanning = false;
+    didDragPan = false;
 }
 
 void PitchGraphComponent::mouseDoubleClick(const juce::MouseEvent& e)

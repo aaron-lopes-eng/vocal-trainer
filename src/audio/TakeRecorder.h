@@ -14,6 +14,7 @@ struct RecordedPitchPoint
     double timeSec = 0.0;
     double midiNote = 0.0;
     double centsError = 0.0;
+    float peakAmp = 0.0f;
     bool voiced = false;
 };
 
@@ -46,8 +47,8 @@ public:
     // Audio-thread write (lock-free via ThreadedWriter)
     void writeMonoSamples(const float* monoSamples, int numSamples) noexcept;
 
-    // UI-thread pitch sample logging while recording
-    void appendPitchSample(double midiNote, double centsError, bool voiced);
+    // UI-thread pitch + waveform amplitude sample logging while recording
+    void appendPitchSample(double midiNote, double centsError, bool voiced, float peakAmp = 0.0f);
 
     // Stops recording, flushes WAV + pitch JSON, and returns metadata
     TakeMetadata stopRecording(double inTunePercent, double avgBiasCents);

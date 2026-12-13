@@ -31,6 +31,7 @@ public:
 
     juce::String getActiveSongSourceUrl() const;
     juce::String getActiveSongFilePath() const;
+    bool isWithBackingEnabled() const noexcept { return withBackingToggle.getToggleState(); }
 
     // Programmatic entrypoints (also called when files/URLs are dropped anywhere on main window)
     bool loadLocalAudioFile(const juce::File& file, const juce::String& customTitle = {}, const juce::String& sourceUrl = {});

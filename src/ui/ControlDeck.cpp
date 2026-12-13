@@ -14,6 +14,7 @@ void applyControlDeckPatch(UserProfile& target, const ControlDeckPatch& patch)
     target.passaggio2Midi = patch.passaggio2Midi;
     target.guideVolume = patch.guideVolume;
     target.backingVolume = patch.backingVolume;
+    target.inputGainDb = patch.inputGainDb;
     target.noiseGateDb = patch.noiseGateDb;
     target.inputChannelMode = patch.inputChannelMode;
     target.monitorDry = patch.monitorDry;
@@ -146,6 +147,20 @@ ControlDeck::ControlDeck(bool isStandaloneApp)
         emitSettingsChange();
     };
 
+    styleSmallLabel(micVolLabel);
+    micVolSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    micVolSlider.setRange(-18.0, 18.0, 0.5);
+    micVolSlider.setValue(0.0, juce::dontSendNotification);
+    micVolSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+    micVolSlider.setTextValueSuffix("dB");
+    micVolSlider.onValueChange = [this]
+    {
+        if (updatingProgrammatically) return;
+        currentPatch.inputGainDb = static_cast<float>(micVolSlider.getValue());
+        emitSettingsChange();
+    };
+    addAndMakeVisible(micVolSlider);
+
     styleSmallLabel(volLabel);
     volSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     volSlider.setRange(0.0, 1.0, 0.01);
@@ -238,6 +253,7 @@ void ControlDeck::refreshLanguage()
     voiceLabel.setText(tr("ctrl.voice"), juce::dontSendNotification);
     rangeLabel.setText(tr("ctrl.range"), juce::dontSendNotification);
     bridgeLabel.setText(tr("ctrl.bridge"), juce::dontSendNotification);
+    micVolLabel.setText(tr("ctrl.mic"), juce::dontSendNotification);
     volLabel.setText(studioMode ? tr("song.volume") : tr("ctrl.piano"), juce::dontSendNotification);
     gateLabel.setText(tr("ctrl.gate"), juce::dontSendNotification);
     monitorToggle.setButtonText(tr("ctrl.monitor"));
@@ -288,6 +304,7 @@ void ControlDeck::syncFromProfile(const UserProfile& profile)
     currentPatch.passaggio2Midi = profile.passaggio2Midi;
     currentPatch.guideVolume = profile.guideVolume;
     currentPatch.backingVolume = profile.backingVolume;
+    currentPatch.inputGainDb = profile.inputGainDb;
     currentPatch.noiseGateDb = profile.noiseGateDb;
     currentPatch.inputChannelMode = profile.inputChannelMode;
     currentPatch.monitorDry = profile.monitorDry;
@@ -309,6 +326,7 @@ void ControlDeck::syncFromProfile(const UserProfile& profile)
     p1Box.setSelectedId(profile.passaggio1Midi, juce::dontSendNotification);
     p2Box.setSelectedId(profile.passaggio2Midi, juce::dontSendNotification);
 
+    micVolSlider.setValue(profile.inputGainDb, juce::dontSendNotification);
     volSlider.setValue(studioMode ? profile.backingVolume : profile.guideVolume, juce::dontSendNotification);
     gateSlider.setValue(profile.noiseGateDb, juce::dontSendNotification);
     inputChanBox.setSelectedId(static_cast<int>(profile.inputChannelMode) + 1, juce::dontSendNotification);
@@ -402,44 +420,52 @@ void ControlDeck::resized()
         bpmSlider.setBounds(row1.removeFromLeft(std::min(190, std::max(90, row1.getWidth()))));
     }
 
-    // Voice & Audio strip (always visible)
+    // Voice & Audio strip (always visible — Mic Vol sits right next to Track/Piano Vol)
     auto row2 = area.removeFromTop(28);
-    voiceLabel.setBounds(row2.removeFromLeft(40));
+    voiceLabel.setBounds(row2.removeFromLeft(36));
     row2.removeFromLeft(4);
-    voicePresetBox.setBounds(row2.removeFromLeft(128));
-    row2.removeFromLeft(8);
+    voicePresetBox.setBounds(row2.removeFromLeft(116));
+    row2.removeFromLeft(6);
 
-    rangeLabel.setBounds(row2.removeFromLeft(42));
-    row2.removeFromLeft(4);
-    lowNoteBox.setBounds(row2.removeFromLeft(64));
-    row2.removeFromLeft(4);
-    highNoteBox.setBounds(row2.removeFromLeft(64));
-    row2.removeFromLeft(8);
+    rangeLabel.setBounds(row2.removeFromLeft(38));
+    row2.removeFromLeft(3);
+    lowNoteBox.setBounds(row2.removeFromLeft(56));
+    row2.removeFromLeft(3);
+    highNoteBox.setBounds(row2.removeFromLeft(56));
+    row2.removeFromLeft(6);
 
-    bridgeLabel.setBounds(row2.removeFromLeft(40));
-    row2.removeFromLeft(4);
-    p1Box.setBounds(row2.removeFromLeft(62));
-    row2.removeFromLeft(4);
-    p2Box.setBounds(row2.removeFromLeft(62));
-    row2.removeFromLeft(10);
+    bridgeLabel.setBounds(row2.removeFromLeft(36));
+    row2.removeFromLeft(3);
+    p1Box.setBounds(row2.removeFromLeft(54));
+    row2.removeFromLeft(3);
+    p2Box.setBounds(row2.removeFromLeft(54));
+    row2.removeFromLeft(8);
 
     if (standaloneMode)
     {
-        monitorToggle.setBounds(row2.removeFromRight(76));
-        row2.removeFromRight(6);
+        monitorToggle.setBounds(row2.removeFromRight(72));
+        row2.removeFromRight(5);
     }
-    inputChanBox.setBounds(row2.removeFromRight(82));
-    row2.removeFromRight(8);
+    inputChanBox.setBounds(row2.removeFromRight(78));
+    row2.removeFromRight(6);
 
-    gateLabel.setBounds(row2.removeFromLeft(36));
-    row2.removeFromLeft(4);
-    const int remainingW = std::max(120, row2.getWidth());
-    const int gateW = std::min(145, remainingW / 2);
+    // Split remaining width cleanly across Gate, Mic Vol, and Track/Piano Vol
+    const int rem = std::max(240, row2.getWidth());
+    const int gateW = std::max(84, (rem * 32) / 100 - 34);
+    const int micW  = std::max(84, (rem * 34) / 100 - 30);
+
+    gateLabel.setBounds(row2.removeFromLeft(32));
+    row2.removeFromLeft(2);
     gateSlider.setBounds(row2.removeFromLeft(gateW));
-    row2.removeFromLeft(8);
+    row2.removeFromLeft(6);
 
-    volLabel.setBounds(row2.removeFromLeft(58));
-    row2.removeFromLeft(4);
+    micVolLabel.setBounds(row2.removeFromLeft(28));
+    row2.removeFromLeft(2);
+    micVolSlider.setBounds(row2.removeFromLeft(micW));
+    row2.removeFromLeft(6);
+
+    volLabel.setBounds(row2.removeFromLeft(56));
+    row2.removeFromLeft(3);
     volSlider.setBounds(row2);
 }
 

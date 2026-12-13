@@ -95,7 +95,7 @@ void TakeRecorder::writeMonoSamples(const float* monoSamples, int numSamples) no
     }
 }
 
-void TakeRecorder::appendPitchSample(double midiNote, double centsError, bool voiced)
+void TakeRecorder::appendPitchSample(double midiNote, double centsError, bool voiced, float peakAmp)
 {
     if (!recording.load(std::memory_order_acquire))
         return;
@@ -104,6 +104,7 @@ void TakeRecorder::appendPitchSample(double midiNote, double centsError, bool vo
     pt.timeSec = getRecordingDurationSeconds();
     pt.midiNote = midiNote;
     pt.centsError = centsError;
+    pt.peakAmp = std::clamp(peakAmp, 0.0f, 1.0f);
     pt.voiced = voiced;
     recordedPitch.push_back(pt);
 }
@@ -149,6 +150,7 @@ bool TakeRecorder::savePitchTrace(const juce::File& pitchFile, const std::vector
         o->setProperty("t", p.timeSec);
         o->setProperty("m", p.midiNote);
         o->setProperty("c", p.centsError);
+        o->setProperty("a", p.peakAmp);
         o->setProperty("v", p.voiced);
         arr.add(juce::var(o));
     }
@@ -180,6 +182,7 @@ std::vector<RecordedPitchPoint> TakeRecorder::loadPitchTrace(const juce::File& p
                 pt.timeSec = static_cast<double>(o->getProperty("t"));
                 pt.midiNote = static_cast<double>(o->getProperty("m"));
                 pt.centsError = static_cast<double>(o->getProperty("c"));
+                pt.peakAmp = o->hasProperty("a") ? static_cast<float>(o->getProperty("a")) : 0.0f;
                 pt.voiced = static_cast<bool>(o->getProperty("v"));
                 out.push_back(pt);
             }

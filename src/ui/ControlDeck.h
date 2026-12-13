@@ -20,6 +20,7 @@ struct ControlDeckPatch
     int passaggio2Midi = 64;
     float guideVolume = 0.65f;
     float backingVolume = 0.75f;
+    float inputGainDb = 0.0f;
     float noiseGateDb = -46.0f;
     InputChannelMode inputChannelMode = InputChannelMode::StereoSum;
     bool monitorDry = false;
@@ -86,6 +87,9 @@ private:
     juce::Label bridgeLabel { {}, "P1/P2" };
     juce::ComboBox p1Box;
     juce::ComboBox p2Box;
+
+    juce::Label micVolLabel { {}, "Mic" };
+    juce::Slider micVolSlider;
 
     juce::Label volLabel { {}, "Piano" };
     juce::Slider volSlider;

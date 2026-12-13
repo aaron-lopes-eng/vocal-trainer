@@ -450,7 +450,7 @@ void testTakeRecorderAndVocalMetrics()
     for (int b = 0; b < 45; ++b)
     {
         rec.writeMonoSamples(block.data(), 512);
-        rec.appendPitchSample(60.0 + 0.01 * b, 2.0, true);
+        rec.appendPitchSample(60.0 + 0.01 * b, 2.0, true, 0.35f);
     }
     const auto meta = rec.stopRecording(92.0, -1.5);
     check(tmpTakeWav.existsAsFile() && tmpTakeWav.getSize() > 4096 && meta.durationSeconds > 0.4,
@@ -458,8 +458,8 @@ void testTakeRecorderAndVocalMetrics()
 
     const auto pitchFile = vt::TakeRecorder::getPitchFileForWav(tmpTakeWav);
     const auto loadedPts = vt::TakeRecorder::loadPitchTrace(pitchFile);
-    check(loadedPts.size() == 45 && loadedPts.front().voiced,
-          "TakeRecorder saves and loads synchronized pitch trace JSON");
+    check(loadedPts.size() == 45 && loadedPts.front().voiced && std::abs(loadedPts.front().peakAmp - 0.35f) < 0.01f,
+          "TakeRecorder saves and loads synchronized pitch + waveform peak JSON");
 
     // Verify TakeItem backing-track sync fields survive JSON round-trip
     vt::TakeItem syncTake;

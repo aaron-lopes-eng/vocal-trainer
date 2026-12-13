@@ -49,6 +49,14 @@ private:
     float recBackingTranspose = 0.0f;
     double recBackingSpeed = 1.0;
 
+    // Currently pinned take for click-to-play seek on piano roll
+    TakeItem activePinnedTake;
+
+    // Smart non-drifting timeline clock (only advances while playing, recording, or singing)
+    double graphTimeSec = 0.0;
+    double lastTimerWallSec = 0.0;
+    double voiceActivityTailSec = 0.0;
+
     // Rolling pitch analysis buffer (runs off the audio thread at 60Hz)
     PitchDetector pitchDetector { 2048 };
     VocalMetrics vocalMetrics;
@@ -68,7 +76,7 @@ private:
     void timerCallback() override;
     void toggleCustomEditor();
     void toggleTakeRecording(bool withBackingTrack);
-    void playTake(const TakeItem& take, bool withBacking);
+    void playTake(const TakeItem& take, bool withBacking, double startOffsetSec = 0.0);
     void stopTakePlayback();
     void openStandaloneAudioSettings();
     void reloadActiveSelection();
