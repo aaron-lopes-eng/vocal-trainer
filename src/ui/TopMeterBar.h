@@ -41,6 +41,7 @@ private:
     bool isEditorOpen = false;
     bool updatingLangBox = false;
 
+    juce::Label languageLabel;
     juce::ComboBox languageBox;
     juce::TextButton editorButton;
     juce::TextButton audioButton;

@@ -133,6 +133,26 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     setResizeLimits(960, 640, 2560, 1440);
     setSize(1280, 780);
 
+    // JUCE's StandalonePluginHolder defaults "Mute audio input" to ON, which blocks
+    // mic capture before our pitch detector ever sees audio. Since VocalTrainer already
+    // mutes dry speaker output by default (monitorDry = false), unmute input on launch.
+    if (isStandalone)
+    {
+        auto unmuteStandaloneInput = []
+        {
+            if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            {
+                if (static_cast<bool>(holder->getMuteInputValue().getValue()))
+                {
+                    holder->getMuteInputValue().setValue(false);
+                    holder->saveAudioDeviceState();
+                }
+            }
+        };
+        unmuteStandaloneInput();
+        juce::MessageManager::callAsync(unmuteStandaloneInput);
+    }
+
     startTimerHz(60);
 }
 

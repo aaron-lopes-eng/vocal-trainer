@@ -31,7 +31,8 @@ const std::unordered_map<std::string, BilingualEntry>& getDictionary()
         { "btn.customize",          { "Customize", "Personalizar" } },
         { "btn.backToTrainer",      { "Back to Trainer", "Voltar ao Treino" } },
         { "btn.audioIO",            { "Audio I/O", "Áudio I/O" } },
-        { "lang.auto",              { "Auto", "Automático" } },
+        { "lang.label",             { "LANGUAGE", "IDIOMA" } },
+        { "lang.auto",              { "Auto", "Auto" } },
         { "lang.enUS",              { "English (US)", "English (US)" } },
         { "lang.ptBR",              { "Português (BR)", "Português (BR)" } },
 

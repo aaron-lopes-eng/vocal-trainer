@@ -11,6 +11,11 @@ namespace vt
 TopMeterBar::TopMeterBar(bool showAudioSettingsButton)
     : showAudioButton(showAudioSettingsButton)
 {
+    languageLabel.setFont(theme::makeFont(9.5f, true));
+    languageLabel.setColour(juce::Label::textColourId, theme::textSecondary);
+    languageLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(languageLabel);
+
     languageBox.onChange = [this]
     {
         if (updatingLangBox)
@@ -47,8 +52,9 @@ void TopMeterBar::syncLanguage(Language pref)
 {
     updatingLangBox = true;
     const int selectedId = (pref == Language::EnUS) ? 2 : (pref == Language::PtBR ? 3 : 1);
+    const juce::String detectedTag = (Localization::detectSystemLanguage() == Language::PtBR) ? " (PT-BR)" : " (EN-US)";
     languageBox.clear(juce::dontSendNotification);
-    languageBox.addItem(tr("lang.auto"), 1);
+    languageBox.addItem(tr("lang.auto") + detectedTag, 1);
     languageBox.addItem(tr("lang.enUS"), 2);
     languageBox.addItem(tr("lang.ptBR"), 3);
     languageBox.setSelectedId(selectedId, juce::dontSendNotification);
@@ -57,6 +63,7 @@ void TopMeterBar::syncLanguage(Language pref)
 
 void TopMeterBar::refreshLanguage()
 {
+    languageLabel.setText(tr("lang.label"), juce::dontSendNotification);
     syncLanguage(Localization::get().getLanguagePreference());
     editorButton.setButtonText(isEditorOpen ? tr("btn.backToTrainer") : tr("btn.customize"));
     audioButton.setButtonText(tr("btn.audioIO"));
@@ -99,15 +106,22 @@ void TopMeterBar::updateReadout(const PitchResult& pitch,
 
 void TopMeterBar::resized()
 {
-    auto area = getLocalBounds().reduced(12, 12);
+    auto area = getLocalBounds().reduced(12, 8);
+    auto buttonArea = area.reduced(0, 5);
+
     if (showAudioButton)
     {
-        audioButton.setBounds(area.removeFromRight(86));
-        area.removeFromRight(6);
+        audioButton.setBounds(buttonArea.removeFromRight(84));
+        buttonArea.removeFromRight(6);
+        area.removeFromRight(90);
     }
-    editorButton.setBounds(area.removeFromRight(122));
-    area.removeFromRight(6);
-    languageBox.setBounds(area.removeFromRight(114));
+    editorButton.setBounds(buttonArea.removeFromRight(120));
+    area.removeFromRight(128);
+
+    auto langCol = area.removeFromRight(136);
+    languageLabel.setBounds(langCol.removeFromTop(14));
+    langCol.removeFromTop(2);
+    languageBox.setBounds(langCol.removeFromTop(26));
 }
 
 void TopMeterBar::paint(juce::Graphics& g)
@@ -119,7 +133,7 @@ void TopMeterBar::paint(juce::Graphics& g)
 
     auto bounds = getLocalBounds().reduced(14, 8);
     // Reserve right controls area (language + customize + optional audio button)
-    bounds.removeFromRight(showAudioButton ? 344 : 252);
+    bounds.removeFromRight(showAudioButton ? 368 : 278);
 
     // 1. App Brand + Mode Pill
     auto brandArea = bounds.removeFromLeft(168);
