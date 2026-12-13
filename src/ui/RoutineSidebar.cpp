@@ -17,9 +17,7 @@ RoutineSidebar::RoutineSidebar(PresetLibrary& lib, BackingTrackPlayer& backingPl
     };
     setupTab(tabWarmUps, Tab::WarmUps);
     setupTab(tabExercises, Tab::Exercises);
-    setupTab(tabSongs, Tab::Songs);
-    setupTab(tabTakes, Tab::Takes);
-    setupTab(tabFree, Tab::Free);
+    setupTab(tabStudio, Tab::Studio);
 
     auto setupHeader = [&](juce::Label& lbl)
     {
@@ -43,16 +41,8 @@ RoutineSidebar::RoutineSidebar(PresetLibrary& lib, BackingTrackPlayer& backingPl
     exerciseList.setOutlineThickness(1);
     addAndMakeVisible(exerciseList);
 
-    freeInfoLabel.setFont(theme::makeFont(12.5f));
-    freeInfoLabel.setColour(juce::Label::textColourId, theme::textSecondary);
-    freeInfoLabel.setJustificationType(juce::Justification::topLeft);
-    addAndMakeVisible(freeInfoLabel);
-
-    songPanel = std::make_unique<SongPracticePanel>(library, backingPlayer);
-    addAndMakeVisible(*songPanel);
-
-    takesPanel = std::make_unique<TakesPanel>(library, takePlayer);
-    addAndMakeVisible(*takesPanel);
+    studioPanel = std::make_unique<SongPracticePanel>(library, backingPlayer, takePlayer);
+    addAndMakeVisible(*studioPanel);
 
     addCustomButton.onClick = [this]
     {
@@ -66,30 +56,21 @@ RoutineSidebar::RoutineSidebar(PresetLibrary& lib, BackingTrackPlayer& backingPl
     refreshFromLibrary();
 }
 
-void RoutineSidebar::selectSongsTab()
+void RoutineSidebar::selectStudioTab()
 {
-    setTab(Tab::Songs, true);
-}
-
-void RoutineSidebar::selectTakesTab()
-{
-    setTab(Tab::Takes, false);
+    setTab(Tab::Studio, true);
 }
 
 void RoutineSidebar::refreshLanguage()
 {
     tabWarmUps.setButtonText(tr("tab.warmups"));
     tabExercises.setButtonText(tr("tab.exercises"));
-    tabSongs.setButtonText(tr("tab.songs"));
-    tabTakes.setButtonText(tr("tab.takes"));
-    tabFree.setButtonText(tr("tab.free"));
+    tabStudio.setButtonText(tr("tab.studio"));
     routinesHeader.setText(tr("hdr.warmups"), juce::dontSendNotification);
     stepsHeader.setText(tr("hdr.routineSteps"), juce::dontSendNotification);
     exercisesHeader.setText(tr("hdr.allExercises"), juce::dontSendNotification);
-    freeInfoLabel.setText(tr("free.info"), juce::dontSendNotification);
     addCustomButton.setButtonText(tr("btn.addCustom"));
-    songPanel->refreshLanguage();
-    takesPanel->refreshLanguage();
+    studioPanel->refreshLanguage();
     refreshFromLibrary();
 }
 
@@ -98,15 +79,11 @@ void RoutineSidebar::setTab(Tab t, bool notify)
     activeTab = t;
     tabWarmUps.setToggleState(t == Tab::WarmUps, juce::dontSendNotification);
     tabExercises.setToggleState(t == Tab::Exercises, juce::dontSendNotification);
-    tabSongs.setToggleState(t == Tab::Songs, juce::dontSendNotification);
-    tabTakes.setToggleState(t == Tab::Takes, juce::dontSendNotification);
-    tabFree.setToggleState(t == Tab::Free, juce::dontSendNotification);
+    tabStudio.setToggleState(t == Tab::Studio, juce::dontSendNotification);
 
     const bool showWarmUps = (t == Tab::WarmUps);
     const bool showEx      = (t == Tab::Exercises);
-    const bool showSongs   = (t == Tab::Songs);
-    const bool showTakes   = (t == Tab::Takes);
-    const bool showFree    = (t == Tab::Free);
+    const bool showStudio  = (t == Tab::Studio);
 
     routinesHeader.setVisible(showWarmUps);
     routineList.setVisible(showWarmUps);
@@ -116,20 +93,14 @@ void RoutineSidebar::setTab(Tab t, bool notify)
     exercisesHeader.setVisible(showEx);
     exerciseList.setVisible(showEx);
 
-    songPanel->setVisible(showSongs);
-    takesPanel->setVisible(showTakes);
-    freeInfoLabel.setVisible(showFree);
+    studioPanel->setVisible(showStudio);
     addCustomButton.setVisible(showWarmUps || showEx);
 
     if (notify)
     {
-        if (t == Tab::Free && onFreeSingSelected)
+        if (t == Tab::Studio && onStudioModeSelected)
         {
-            onFreeSingSelected();
-        }
-        else if (t == Tab::Songs && onSongModeSelected)
-        {
-            onSongModeSelected();
+            onStudioModeSelected();
         }
         else if (t == Tab::WarmUps && onRoutineSelected)
         {
@@ -161,8 +132,8 @@ void RoutineSidebar::refreshFromLibrary()
     routineList.updateContent();
     stepList.updateContent();
     exerciseList.updateContent();
-    songPanel->refreshSongList();
-    takesPanel->refreshTakesList();
+    studioPanel->refreshSongList();
+    studioPanel->refreshTakesList();
 
     const auto& routines = library.getRoutines();
     for (size_t i = 0; i < routines.size(); ++i)
@@ -190,8 +161,7 @@ void RoutineSidebar::updateActiveState(const SchedulerSnapshot& snap,
         stepList.repaint();
     }
 
-    songPanel->updatePlaybackState(songSnap);
-    takesPanel->updatePlaybackState(takeSnap);
+    studioPanel->updatePlaybackState(songSnap, takeSnap);
 }
 
 void RoutineSidebar::paint(juce::Graphics& g)
@@ -205,18 +175,12 @@ void RoutineSidebar::resized()
 {
     auto area = getLocalBounds().reduced(10, 10);
 
-    // 2-row tab bar (clean fit for both English and Portuguese labels)
-    auto tabRow1 = area.removeFromTop(27);
-    const int tab3W = tabRow1.getWidth() / 3;
-    tabWarmUps.setBounds(tabRow1.removeFromLeft(tab3W).reduced(1, 0));
-    tabExercises.setBounds(tabRow1.removeFromLeft(tab3W).reduced(1, 0));
-    tabSongs.setBounds(tabRow1.reduced(1, 0));
-
-    area.removeFromTop(4);
-    auto tabRow2 = area.removeFromTop(26);
-    const int tab2W = tabRow2.getWidth() / 2;
-    tabTakes.setBounds(tabRow2.removeFromLeft(tab2W).reduced(1, 0));
-    tabFree.setBounds(tabRow2.reduced(1, 0));
+    // Clean single-row 3-tab bar: Warm-Ups | Exercises | Studio
+    auto tabRow = area.removeFromTop(28);
+    const int tabW = tabRow.getWidth() / 3;
+    tabWarmUps.setBounds(tabRow.removeFromLeft(tabW).reduced(1, 0));
+    tabExercises.setBounds(tabRow.removeFromLeft(tabW).reduced(1, 0));
+    tabStudio.setBounds(tabRow.reduced(1, 0));
 
     area.removeFromTop(10);
 
@@ -240,17 +204,9 @@ void RoutineSidebar::resized()
         exercisesHeader.setBounds(area.removeFromTop(18));
         exerciseList.setBounds(area);
     }
-    else if (activeTab == Tab::Songs)
-    {
-        songPanel->setBounds(area);
-    }
-    else if (activeTab == Tab::Takes)
-    {
-        takesPanel->setBounds(area);
-    }
     else
     {
-        freeInfoLabel.setBounds(area.reduced(4, 6));
+        studioPanel->setBounds(area);
     }
 }
 

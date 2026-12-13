@@ -21,6 +21,7 @@ struct BackingTrackSnapshot
     double loopASeconds = 0.0;
     double loopBSeconds = 0.0;
     float volume = 0.75f;
+    bool muted = false;
     float transposeSemitones = 0.0f;
     double speedRatio = 1.0;
 };
@@ -46,6 +47,8 @@ public:
     void stop();
 
     void setPositionSeconds(double sec);
+    void skipBySeconds(double deltaSec);
+    void restart();
     void setLoopA(double sec);
     void setLoopB(double sec);
     void setLoopRange(double aSec, double bSec);
@@ -53,6 +56,8 @@ public:
     void clearLoop();
 
     void setVolume(float vol) noexcept;
+    void setMuted(bool shouldMute) noexcept;
+    void toggleMuted() noexcept;
     void setTransposeSemitones(float semitones);
     void setSpeedRatio(double ratio);
 
@@ -82,6 +87,7 @@ private:
     double loopBSec = 0.0;
 
     std::atomic<float> volume { 0.75f };
+    std::atomic<bool> muted { false };
     float transposeSemitones = 0.0f;
     double speedRatio = 1.0;
 

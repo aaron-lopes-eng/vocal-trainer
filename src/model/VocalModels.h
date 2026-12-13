@@ -121,6 +121,12 @@ struct TakeItem
     double inTunePercent = 0.0;
     double avgBiasCents = 0.0;
     juce::String createdIso;
+
+    // Optional synced backing track metadata (dry mic WAV only, track played alongside on review)
+    juce::String backingFilePath;
+    double backingStartSeconds = 0.0;
+    float backingTranspose = 0.0f;
+    double backingSpeed = 1.0;
 };
 
 struct UserProfile

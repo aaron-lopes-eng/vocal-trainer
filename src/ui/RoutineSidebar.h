@@ -5,7 +5,6 @@
 #include "../audio/ExerciseScheduler.h"
 #include "../audio/BackingTrackPlayer.h"
 #include "SongPracticePanel.h"
-#include "TakesPanel.h"
 #include <functional>
 #include <memory>
 
@@ -23,25 +22,22 @@ public:
                            const BackingTrackSnapshot& songSnap,
                            const BackingTrackSnapshot& takeSnap);
 
-    bool isInSongMode() const noexcept { return activeTab == Tab::Songs; }
-    void selectSongsTab();
-    void selectTakesTab();
+    bool isInStudioMode() const noexcept { return activeTab == Tab::Studio; }
+    void selectStudioTab();
 
-    SongPracticePanel& getSongPanel() noexcept { return *songPanel; }
-    TakesPanel& getTakesPanel() noexcept { return *takesPanel; }
+    SongPracticePanel& getStudioPanel() noexcept { return *studioPanel; }
 
     std::function<void(const juce::String& routineId)> onRoutineSelected;
     std::function<void(int stepIndex)> onRoutineStepClicked;
     std::function<void(const juce::String& exerciseId)> onExerciseSelected;
-    std::function<void()> onSongModeSelected;
-    std::function<void()> onFreeSingSelected;
+    std::function<void()> onStudioModeSelected;
     std::function<void()> onOpenCustomEditor;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
-    enum class Tab { WarmUps = 0, Exercises = 1, Songs = 2, Takes = 3, Free = 4 };
+    enum class Tab { WarmUps = 0, Exercises = 1, Studio = 2 };
 
     struct RoutineListModel final : public juce::ListBoxModel
     {
@@ -80,9 +76,7 @@ private:
 
     juce::TextButton tabWarmUps;
     juce::TextButton tabExercises;
-    juce::TextButton tabSongs;
-    juce::TextButton tabTakes;
-    juce::TextButton tabFree;
+    juce::TextButton tabStudio;
 
     RoutineListModel routineModel { *this };
     StepListModel stepModel { *this };
@@ -95,11 +89,8 @@ private:
     juce::Label routinesHeader;
     juce::Label stepsHeader;
     juce::Label exercisesHeader;
-    juce::Label freeInfoLabel;
 
-    std::unique_ptr<SongPracticePanel> songPanel;
-    std::unique_ptr<TakesPanel> takesPanel;
-
+    std::unique_ptr<SongPracticePanel> studioPanel;
     juce::TextButton addCustomButton;
 
     void setTab(Tab t, bool notify);

@@ -120,8 +120,8 @@ target_sources(VocalTrainer PRIVATE
     src/ui/RoutineSidebar.cpp
     src/ui/SongPracticePanel.h
     src/ui/SongPracticePanel.cpp
-    src/ui/TakesPanel.h
-    src/ui/TakesPanel.cpp
+    src/ui/SongTransportBar.h
+    src/ui/SongTransportBar.cpp
     src/ui/ControlDeck.h
     src/ui/ControlDeck.cpp
     src/ui/ExerciseEditorComponent.h

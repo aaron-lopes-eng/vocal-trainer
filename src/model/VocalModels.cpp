@@ -431,6 +431,10 @@ juce::var takeItemToVar(const TakeItem& t)
     obj->setProperty("inTunePercent", t.inTunePercent);
     obj->setProperty("avgBiasCents", t.avgBiasCents);
     obj->setProperty("createdIso", t.createdIso);
+    obj->setProperty("backingFilePath", t.backingFilePath);
+    obj->setProperty("backingStartSeconds", t.backingStartSeconds);
+    obj->setProperty("backingTranspose", t.backingTranspose);
+    obj->setProperty("backingSpeed", t.backingSpeed);
     return juce::var(obj);
 }
 
@@ -447,6 +451,14 @@ TakeItem takeItemFromVar(const juce::var& v)
         t.inTunePercent = static_cast<double>(obj->getProperty("inTunePercent"));
         t.avgBiasCents = static_cast<double>(obj->getProperty("avgBiasCents"));
         t.createdIso = obj->getProperty("createdIso").toString();
+        if (obj->hasProperty("backingFilePath")) t.backingFilePath = obj->getProperty("backingFilePath").toString();
+        if (obj->hasProperty("backingStartSeconds")) t.backingStartSeconds = static_cast<double>(obj->getProperty("backingStartSeconds"));
+        if (obj->hasProperty("backingTranspose")) t.backingTranspose = static_cast<float>(obj->getProperty("backingTranspose"));
+        if (obj->hasProperty("backingSpeed"))
+        {
+            t.backingSpeed = static_cast<double>(obj->getProperty("backingSpeed"));
+            if (t.backingSpeed < 0.5) t.backingSpeed = 1.0;
+        }
     }
     return t;
 }

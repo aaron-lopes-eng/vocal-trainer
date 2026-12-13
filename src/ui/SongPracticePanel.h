@@ -4,30 +4,44 @@
 #include "../model/PresetLibrary.h"
 #include "../audio/BackingTrackPlayer.h"
 #include "../audio/YouTubeAudioImporter.h"
+#include "../audio/TakeRecorder.h"
 #include <functional>
 #include <memory>
 
 namespace vt
 {
 
+// Unified Studio panel combining Free Sing, Backing Tracks (Local + YouTube),
+// Recorded Takes (with dry or synced-with-backing playback & ghost overlay), and Lesson Notes.
 class SongPracticePanel final : public juce::Component,
                                 public juce::FileDragAndDropTarget,
                                 public juce::TextDragAndDropTarget
 {
 public:
-    SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& player);
+    SongPracticePanel(PresetLibrary& lib,
+                      BackingTrackPlayer& backingPlayer,
+                      BackingTrackPlayer& takePlayer);
     ~SongPracticePanel() override;
 
     void refreshLanguage();
     void refreshSongList();
-    void updatePlaybackState(const BackingTrackSnapshot& snap);
+    void refreshTakesList();
+    void updatePlaybackState(const BackingTrackSnapshot& songSnap,
+                             const BackingTrackSnapshot& takeSnap);
+
+    juce::String getActiveSongSourceUrl() const;
+    juce::String getActiveSongFilePath() const;
 
     // Programmatic entrypoints (also called when files/URLs are dropped anywhere on main window)
     bool loadLocalAudioFile(const juce::File& file, const juce::String& customTitle = {}, const juce::String& sourceUrl = {});
     void importYouTubeUrl(const juce::String& url);
+    void showTakesSubTab();
 
     std::function<void(int rootPitchClass, bool isMinor)> onScaleHighlightChanged;
     std::function<void()> onSongLoadedAndActivated;
+    std::function<void(const std::vector<RecordedPitchPoint>& points, bool isGhost)> onTakePitchOverlayChanged;
+    std::function<void(const TakeItem& take, bool withBacking)> onPlayTakeRequested;
+    std::function<void()> onStopTakeRequested;
 
     // FileDragAndDropTarget
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -45,6 +59,8 @@ public:
     void resized() override;
 
 private:
+    enum class SubTab { Songs = 0, Takes = 1, Notes = 2 };
+
     struct SongListModel final : public juce::ListBoxModel
     {
         SongPracticePanel& owner;
@@ -54,31 +70,35 @@ private:
         void listBoxItemClicked(int row, const juce::MouseEvent&) override;
     };
 
+    struct TakeListModel final : public juce::ListBoxModel
+    {
+        SongPracticePanel& owner;
+        explicit TakeListModel(SongPracticePanel& o) : owner(o) {}
+        int getNumRows() override;
+        void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override;
+        void listBoxItemClicked(int row, const juce::MouseEvent&) override;
+    };
+
     PresetLibrary& library;
     BackingTrackPlayer& backingPlayer;
+    BackingTrackPlayer& takePlayer;
     YouTubeAudioImporter ytImporter;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
+    SubTab activeSubTab = SubTab::Songs;
     juce::String activeSongId;
+    juce::String selectedTakeId;
+    bool ghostEnabled = false;
     bool dragHovering = false;
     bool updatingControls = false;
-    double currentDurationSec = 0.0;
-    double currentPosSec = 0.0;
 
+    // Top: File & YouTube Import
     juce::TextButton openFileBtn;
     juce::TextEditor ytUrlEdit;
     juce::TextButton ytImportBtn;
     juce::Label statusLabel;
 
-    juce::Slider seekSlider;
-    juce::Label timeLabel;
-    juce::TextButton playPauseBtn;
-    juce::TextButton stopBtn;
-
-    juce::TextButton setABtn;
-    juce::TextButton setBBtn;
-    juce::ToggleButton loopABToggle;
-
+    // Backing Track Sound Controls
     juce::Label transposeLbl;
     juce::Slider transposeSlider;
     juce::Label speedLbl;
@@ -88,11 +108,30 @@ private:
     juce::Label scaleLbl;
     juce::ComboBox scaleBox;
 
-    juce::Label savedHeader;
+    // Sub-tabs: Songs | Takes | Notes
+    juce::TextButton subSongsBtn;
+    juce::TextButton subTakesBtn;
+    juce::TextButton subNotesBtn;
+
+    // Sub-tab 1: Saved Songs
     SongListModel songListModel { *this };
     juce::ListBox songList { "SavedSongs", &songListModel };
     juce::TextButton removeSongBtn;
 
+    // Sub-tab 2: Recorded Takes
+    TakeListModel takeListModel { *this };
+    juce::ListBox takesList { "TakesList", &takeListModel };
+    juce::TextButton playStopTakeBtn;
+    juce::ToggleButton withBackingToggle;
+    juce::ToggleButton ghostToggle;
+    juce::TextButton openTakesFolderBtn;
+    juce::TextButton deleteTakeBtn;
+
+    // Sub-tab 3: Lesson Notes
+    juce::Label notesHeader;
+    juce::TextEditor lessonNotesEdit;
+
+    void setSubTab(SubTab t);
     void setStatus(const juce::String& text, bool isError = false);
     void populateScaleBox();
     void loadSongItem(const SongItem& song);

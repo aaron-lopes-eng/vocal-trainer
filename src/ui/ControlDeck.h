@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../model/VocalModels.h"
 #include "../audio/ExerciseScheduler.h"
+#include "../audio/BackingTrackPlayer.h"
 #include <functional>
 
 namespace vt
@@ -16,6 +17,8 @@ public:
     void syncFromProfile(const UserProfile& profile);
     void refreshLanguage();
     void updateTransportState(const SchedulerSnapshot& snap,
+                              bool studioModeActive,
+                              const BackingTrackSnapshot& songSnap,
                               bool isRecording,
                               double recordingSeconds);
 

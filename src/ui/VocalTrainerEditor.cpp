@@ -26,6 +26,7 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
                                                processor.getBackingPlayer(),
                                                processor.getTakePlayer());
     pitchGraph = std::make_unique<PitchGraphComponent>();
+    songTransportBar = std::make_unique<SongTransportBar>();
     controlDeck = std::make_unique<ControlDeck>(isStandalone);
     exerciseEditor = std::make_unique<ExerciseEditorComponent>(processor.getLibrary());
 
@@ -43,18 +44,17 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     {
         processor.triggerPreviewNote(midiNote, isNoteOn);
     };
-    pitchGraph->onResetMetricsClicked = [this]
-    {
-        vocalMetrics.resetSession();
-    };
+    pitchGraph->onResetMetricsClicked = [this] { vocalMetrics.resetSession(); };
 
-    // Wire RoutineSidebar
+    // Wire RoutineSidebar (always clears piano roll cleanly when switching tabs!)
     sidebar->onRoutineSelected = [this](const juce::String& routineId)
     {
-        songModeActive = false;
+        studioModeActive = false;
+        stopTakePlayback();
         processor.getBackingPlayer().pause();
         processor.stopPlayback();
         pitchGraph->setScaleHighlight(-1, false);
+        pitchGraph->setTakeOverlay({}, false);
         if (const auto* r = processor.getLibrary().findRoutine(routineId))
         {
             processor.getLibrary().getProfile().lastSelectedRoutineId = routineId;
@@ -63,6 +63,7 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
             vocalMetrics.resetSession();
             pitchGraph->clearTrace();
         }
+        resized();
     };
 
     sidebar->onRoutineStepClicked = [this](int stepIndex)
@@ -80,36 +81,29 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
 
     sidebar->onExerciseSelected = [this](const juce::String& exerciseId)
     {
-        songModeActive = false;
+        studioModeActive = false;
+        stopTakePlayback();
         processor.getBackingPlayer().pause();
         processor.stopPlayback();
         pitchGraph->setScaleHighlight(-1, false);
+        pitchGraph->setTakeOverlay({}, false);
         if (const auto* ex = processor.getLibrary().findExercise(exerciseId))
         {
             processor.getScheduler().loadSingleExercise(*ex);
             vocalMetrics.resetSession();
             pitchGraph->clearTrace();
         }
+        resized();
     };
 
-    sidebar->onSongModeSelected = [this]
+    sidebar->onStudioModeSelected = [this]
     {
-        songModeActive = true;
+        studioModeActive = true;
         processor.stopPlayback();
         processor.getScheduler().loadFreeSing();
         vocalMetrics.resetSession();
         pitchGraph->clearTrace();
-    };
-
-    sidebar->onFreeSingSelected = [this]
-    {
-        songModeActive = false;
-        processor.getBackingPlayer().pause();
-        processor.stopPlayback();
-        processor.getScheduler().loadFreeSing();
-        pitchGraph->setScaleHighlight(-1, false);
-        vocalMetrics.resetSession();
-        pitchGraph->clearTrace();
+        resized();
     };
 
     sidebar->onOpenCustomEditor = [this]
@@ -118,42 +112,97 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
             toggleCustomEditor();
     };
 
-    // Wire SongPracticePanel
-    sidebar->getSongPanel().onScaleHighlightChanged = [this](int rootPc, bool isMinor)
+    // Wire unified Studio panel (Songs + Takes + Notes + Free Sing)
+    auto& studio = sidebar->getStudioPanel();
+    studio.onScaleHighlightChanged = [this](int rootPc, bool isMinor)
     {
         pitchGraph->setScaleHighlight(rootPc, isMinor);
     };
-    sidebar->getSongPanel().onSongLoadedAndActivated = [this]
+    studio.onSongLoadedAndActivated = [this]
     {
-        songModeActive = true;
+        studioModeActive = true;
+        stopTakePlayback();
         processor.stopPlayback();
         processor.getScheduler().loadFreeSing();
         vocalMetrics.resetSession();
         pitchGraph->clearTrace();
+        resized();
     };
-
-    // Wire TakesPanel
-    sidebar->getTakesPanel().onTakePitchOverlayChanged = [this](const std::vector<RecordedPitchPoint>& pts, bool isGhost)
+    studio.onTakePitchOverlayChanged = [this](const std::vector<RecordedPitchPoint>& pts, bool isGhost)
     {
         pitchGraph->setTakeOverlay(pts, isGhost);
     };
+    studio.onPlayTakeRequested = [this](const TakeItem& take, bool withBacking)
+    {
+        playTake(take, withBacking);
+    };
+    studio.onStopTakeRequested = [this] { stopTakePlayback(); };
+
+    // Wire full-width SongTransportBar
+    songTransportBar->onRestart = [this] { processor.getBackingPlayer().restart(); };
+    songTransportBar->onSkip    = [this](double delta) { processor.getBackingPlayer().skipBySeconds(delta); };
+    songTransportBar->onPlayPause = [this]
+    {
+        stopTakePlayback();
+        processor.getBackingPlayer().togglePlayPause();
+    };
+    songTransportBar->onStop = [this]
+    {
+        if (processor.getTakeRecorder().isRecording() && recordingWithBacking)
+            toggleTakeRecording(true);
+        else
+            processor.getBackingPlayer().stop();
+    };
+    songTransportBar->onToggleRecWithTrack = [this] { toggleTakeRecording(true); };
+    songTransportBar->onSeek = [this](double sec) { processor.getBackingPlayer().setPositionSeconds(sec); };
+    songTransportBar->onSetA = [this]
+    {
+        const auto s = processor.getBackingPlayer().getSnapshot();
+        processor.getBackingPlayer().setLoopA(s.positionSeconds);
+    };
+    songTransportBar->onSetB = [this]
+    {
+        const auto s = processor.getBackingPlayer().getSnapshot();
+        processor.getBackingPlayer().setLoopB(s.positionSeconds);
+        processor.getBackingPlayer().setLoopEnabled(true);
+    };
+    songTransportBar->onLoopToggled = [this](bool en) { processor.getBackingPlayer().setLoopEnabled(en); };
+    songTransportBar->onClearLoop   = [this] { processor.getBackingPlayer().clearLoop(); };
+    songTransportBar->onToggleMute  = [this] { processor.getBackingPlayer().toggleMuted(); };
 
     // Wire ControlDeck
     controlDeck->onPlayPause = [this]
     {
-        if (songModeActive)
+        if (studioModeActive)
+        {
+            stopTakePlayback();
             processor.getBackingPlayer().togglePlayPause();
+        }
         else
+        {
             processor.getScheduler().togglePlayPause();
+        }
     };
     controlDeck->onStop = [this]
     {
-        if (songModeActive)
-            processor.getBackingPlayer().stop();
+        if (studioModeActive)
+        {
+            if (processor.getTakeRecorder().isRecording() && recordingWithBacking)
+                toggleTakeRecording(true);
+            else
+                processor.getBackingPlayer().stop();
+        }
         else
+        {
             processor.stopPlayback();
+        }
     };
-    controlDeck->onToggleRecord = [this] { toggleTakeRecording(); };
+    controlDeck->onToggleRecord = [this]
+    {
+        // In Studio mode with a loaded song, Rec also starts/syncs the backing track!
+        const bool withTrack = studioModeActive && processor.getBackingPlayer().getSnapshot().loaded;
+        toggleTakeRecording(withTrack);
+    };
     controlDeck->onRepeatKey    = [this] { processor.repeatCurrentKey(); };
     controlDeck->onStepKey      = [this](int delta) { processor.stepKeyDelta(delta); };
     controlDeck->onStepExercise = [this](int delta) { processor.stepExerciseDelta(delta); };
@@ -186,12 +235,13 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     addAndMakeVisible(*topBar);
     addAndMakeVisible(*sidebar);
     addAndMakeVisible(*pitchGraph);
+    addChildComponent(*songTransportBar);
     addAndMakeVisible(*controlDeck);
     addChildComponent(*exerciseEditor);
 
     setResizable(true, true);
-    setResizeLimits(980, 650, 2560, 1440);
-    setSize(1300, 800);
+    setResizeLimits(980, 660, 2560, 1440);
+    setSize(1320, 820);
 
     // Unmute JUCE standalone input by default so mic pitch detection works immediately
     if (isStandalone)
@@ -218,7 +268,7 @@ VocalTrainerEditor::~VocalTrainerEditor()
 {
     stopTimer();
     if (processor.getTakeRecorder().isRecording())
-        toggleTakeRecording();
+        toggleTakeRecording(false);
     setLookAndFeel(nullptr);
 }
 
@@ -229,6 +279,7 @@ void VocalTrainerEditor::toggleCustomEditor()
     {
         processor.getScheduler().pause();
         processor.getBackingPlayer().pause();
+        stopTakePlayback();
         exerciseEditor->refresh();
     }
     exerciseEditor->setVisible(editorOverlayOpen);
@@ -236,11 +287,14 @@ void VocalTrainerEditor::toggleCustomEditor()
     resized();
 }
 
-void VocalTrainerEditor::toggleTakeRecording()
+void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
 {
     auto& rec = processor.getTakeRecorder();
     if (rec.isRecording())
     {
+        if (recordingWithBacking)
+            processor.getBackingPlayer().pause();
+
         const auto m = vocalMetrics.getSnapshot();
         const auto meta = rec.stopRecording(m.inTunePercent, m.avgBiasCents);
         if (meta.wavFilePath.isNotEmpty() && meta.durationSeconds > 0.2)
@@ -254,18 +308,47 @@ void VocalTrainerEditor::toggleTakeRecording()
             item.inTunePercent = meta.inTunePercent;
             item.avgBiasCents = meta.avgBiasCents;
             item.createdIso = meta.createdIso;
+
+            if (recordingWithBacking && recBackingFilePath.isNotEmpty())
+            {
+                item.backingFilePath = recBackingFilePath;
+                item.backingStartSeconds = recBackingStartSec;
+                item.backingTranspose = recBackingTranspose;
+                item.backingSpeed = recBackingSpeed;
+            }
+
             processor.getLibrary().addTake(item);
             processor.getLibrary().saveDefault();
-            sidebar->getTakesPanel().refreshTakesList();
+            sidebar->getStudioPanel().refreshTakesList();
         }
+        recordingWithBacking = false;
+        recBackingFilePath.clear();
     }
     else
     {
+        stopTakePlayback();
         juce::String context = "Free Sing";
-        if (songModeActive)
+        recordingWithBacking = false;
+        recBackingFilePath.clear();
+
+        if (studioModeActive)
         {
             const auto s = processor.getBackingPlayer().getSnapshot();
-            context = s.loaded ? s.title : "Song Practice";
+            if (s.loaded)
+            {
+                context = s.title;
+                if (withBackingTrack)
+                {
+                    if (s.loopEnabled && (s.positionSeconds < s.loopASeconds || s.positionSeconds >= s.loopBSeconds))
+                        processor.getBackingPlayer().setPositionSeconds(s.loopASeconds);
+                    const auto startSnap = processor.getBackingPlayer().getSnapshot();
+                    recordingWithBacking = true;
+                    recBackingFilePath = startSnap.filePath;
+                    recBackingStartSec = startSnap.positionSeconds;
+                    recBackingTranspose = startSnap.transposeSemitones;
+                    recBackingSpeed = startSnap.speedRatio;
+                }
+            }
         }
         else
         {
@@ -273,9 +356,54 @@ void VocalTrainerEditor::toggleTakeRecording()
             if (sched.exerciseName.isNotEmpty())
                 context = sched.exerciseName;
         }
+
         vocalMetrics.resetSession();
-        rec.startRecording(processor.getCurrentSampleRate(), context);
+        // TakeRecorder records ONLY dry mono mic audio (never mixed with backing track)
+        if (rec.startRecording(processor.getCurrentSampleRate(), context) && recordingWithBacking)
+        {
+            processor.getBackingPlayer().play();
+        }
     }
+}
+
+void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking)
+{
+    stopTakePlayback();
+
+    const juce::File wav(take.wavFilePath);
+    if (!processor.getTakePlayer().loadFile(wav, take.name))
+        return;
+
+    auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(wav));
+    pitchGraph->setTakeOverlay(pts, false);
+
+    if (withBacking && take.backingFilePath.isNotEmpty())
+    {
+        const juce::File backingFile(take.backingFilePath);
+        if (backingFile.existsAsFile())
+        {
+            const auto cur = processor.getBackingPlayer().getSnapshot();
+            if (!cur.loaded || cur.filePath != take.backingFilePath)
+                processor.getBackingPlayer().loadFile(backingFile);
+
+            processor.getBackingPlayer().setLoopEnabled(false);
+            processor.getBackingPlayer().setTransposeSemitones(take.backingTranspose);
+            processor.getBackingPlayer().setSpeedRatio(take.backingSpeed);
+            processor.getBackingPlayer().setPositionSeconds(take.backingStartSeconds);
+            processor.getBackingPlayer().play();
+        }
+    }
+
+    processor.getTakePlayer().setPositionSeconds(0.0);
+    processor.getTakePlayer().play();
+}
+
+void VocalTrainerEditor::stopTakePlayback()
+{
+    const bool wasTakePlaying = processor.getTakePlayer().getSnapshot().playing;
+    processor.getTakePlayer().stop();
+    if (wasTakePlaying)
+        processor.getBackingPlayer().pause();
 }
 
 void VocalTrainerEditor::openStandaloneAudioSettings()
@@ -292,6 +420,7 @@ void VocalTrainerEditor::applyLanguageChange(Language newPref)
 
     topBar->refreshLanguage();
     sidebar->refreshLanguage();
+    songTransportBar->refreshLanguage();
     controlDeck->refreshLanguage();
     controlDeck->syncFromProfile(processor.getLibrary().getProfile());
     exerciseEditor->refreshLanguage();
@@ -319,7 +448,6 @@ void VocalTrainerEditor::timerCallback()
         pitchDetector.prepare(sr);
     }
 
-    // Drain newly captured dry mic samples into rolling analysis window
     const int nRead = processor.readAnalysisSamples(tempReadBuf.data(), static_cast<int>(tempReadBuf.size()));
     if (nRead > 0)
     {
@@ -342,11 +470,13 @@ void VocalTrainerEditor::timerCallback()
     const BackingTrackSnapshot songSnap = processor.getBackingPlayer().getSnapshot();
     const BackingTrackSnapshot takeSnap = processor.getTakePlayer().getSnapshot();
     const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001 - startTimeSeconds;
+    const bool isRec = processor.getTakeRecorder().isRecording();
+    const double recSec = processor.getTakeRecorder().getRecordingDurationSeconds();
 
     // Update vocal metrics & record synced pitch sample when recording
-    const bool hasTarget = sched.hasActiveTarget && !songModeActive;
+    const bool hasTarget = sched.hasActiveTarget && !studioModeActive;
     vocalMetrics.pushMeasurement(nowSec, pitch, hasTarget, sched.activeTargetMidi);
-    if (processor.getTakeRecorder().isRecording())
+    if (isRec)
     {
         const double centsErr = hasTarget ? (pitch.midiNote - sched.activeTargetMidi) * 100.0 : pitch.centsOff;
         processor.getTakeRecorder().appendPitchSample(pitch.midiNote, centsErr, pitch.voiced);
@@ -356,16 +486,22 @@ void VocalTrainerEditor::timerCallback()
                           processor.getInputPeakLevel(),
                           processor.getLibrary().getProfile().noiseGateDb,
                           sched,
-                          songModeActive);
-    controlDeck->updateTransportState(sched,
-                                      processor.getTakeRecorder().isRecording(),
-                                      processor.getTakeRecorder().getRecordingDurationSeconds());
+                          studioModeActive && songSnap.loaded);
+    controlDeck->updateTransportState(sched, studioModeActive, songSnap, isRec, recSec);
     sidebar->updateActiveState(sched, songSnap, takeSnap);
+
+    if (studioModeActive && !editorOverlayOpen)
+    {
+        songTransportBar->updateState(songSnap,
+                                      sidebar->getStudioPanel().getActiveSongSourceUrl(),
+                                      isRec,
+                                      recSec);
+    }
 
     if (!editorOverlayOpen)
     {
         pitchGraph->setMetrics(vocalMetrics.getSnapshot());
-        pitchGraph->setSongModeStatus(songModeActive, songSnap);
+        pitchGraph->setSongModeStatus(studioModeActive && songSnap.loaded, songSnap);
         pitchGraph->updateTakePlaybackPosition(takeSnap.playing, takeSnap.positionSeconds);
         pitchGraph->pushFrame(nowSec, pitch, sched);
     }
@@ -385,28 +521,56 @@ bool VocalTrainerEditor::keyPressed(const juce::KeyPress& key)
 
     if (key == juce::KeyPress::spaceKey)
     {
-        if (songModeActive)
+        if (studioModeActive)
+        {
+            stopTakePlayback();
             processor.getBackingPlayer().togglePlayPause();
+        }
         else
+        {
             processor.getScheduler().togglePlayPause();
+        }
         return true;
     }
+
+    if (studioModeActive)
+    {
+        if (key == juce::KeyPress::leftKey)
+        {
+            processor.getBackingPlayer().skipBySeconds(key.getModifiers().isShiftDown() ? -10.0 : -5.0);
+            return true;
+        }
+        if (key == juce::KeyPress::rightKey)
+        {
+            processor.getBackingPlayer().skipBySeconds(key.getModifiers().isShiftDown() ? +10.0 : +5.0);
+            return true;
+        }
+        if (key == juce::KeyPress::homeKey)
+        {
+            processor.getBackingPlayer().restart();
+            return true;
+        }
+        if (key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M')
+        {
+            processor.getBackingPlayer().toggleMuted();
+            return true;
+        }
+        return false;
+    }
+
     if (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R')
     {
-        if (!songModeActive)
-            processor.repeatCurrentKey();
+        processor.repeatCurrentKey();
         return true;
     }
     if (key.getTextCharacter() == '[')
     {
-        if (!songModeActive)
-            processor.stepKeyDelta(-1);
+        processor.stepKeyDelta(-1);
         return true;
     }
     if (key.getTextCharacter() == ']')
     {
-        if (!songModeActive)
-            processor.stepKeyDelta(+1);
+        processor.stepKeyDelta(+1);
         return true;
     }
 
@@ -417,15 +581,15 @@ bool VocalTrainerEditor::keyPressed(const juce::KeyPress& key)
 
 bool VocalTrainerEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    return sidebar->getSongPanel().isInterestedInFileDrag(files);
+    return sidebar->getStudioPanel().isInterestedInFileDrag(files);
 }
 
 void VocalTrainerEditor::filesDropped(const juce::StringArray& files, int x, int y)
 {
     if (editorOverlayOpen)
         toggleCustomEditor();
-    sidebar->selectSongsTab();
-    sidebar->getSongPanel().filesDropped(files, x, y);
+    sidebar->selectStudioTab();
+    sidebar->getStudioPanel().filesDropped(files, x, y);
 }
 
 bool VocalTrainerEditor::isInterestedInTextDrag(const juce::String& text)
@@ -437,8 +601,8 @@ void VocalTrainerEditor::textDropped(const juce::String& text, int x, int y)
 {
     if (editorOverlayOpen)
         toggleCustomEditor();
-    sidebar->selectSongsTab();
-    sidebar->getSongPanel().textDropped(text, x, y);
+    sidebar->selectStudioTab();
+    sidebar->getStudioPanel().textDropped(text, x, y);
 }
 
 void VocalTrainerEditor::paint(juce::Graphics& g)
@@ -454,11 +618,16 @@ void VocalTrainerEditor::resized()
 
     if (editorOverlayOpen)
     {
+        songTransportBar->setVisible(false);
         exerciseEditor->setBounds(area);
     }
     else
     {
         sidebar->setBounds(area.removeFromLeft(292));
+        const bool showSongBar = studioModeActive;
+        songTransportBar->setVisible(showSongBar);
+        if (showSongBar)
+            songTransportBar->setBounds(area.removeFromBottom(70));
         pitchGraph->setBounds(area);
     }
 }

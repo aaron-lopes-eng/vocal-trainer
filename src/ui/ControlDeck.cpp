@@ -260,21 +260,27 @@ void ControlDeck::syncFromProfile(const UserProfile& profile)
 }
 
 void ControlDeck::updateTransportState(const SchedulerSnapshot& snap,
+                                       bool studioModeActive,
+                                       const BackingTrackSnapshot& songSnap,
                                        bool isRecording,
                                        double recordingSeconds)
 {
-    const bool hasQueue = (snap.mode != PracticeMode::FreeSing && snap.totalExercises > 0);
-    playPauseButton.setEnabled(hasQueue);
-    stopButton.setEnabled(hasQueue);
+    const bool hasQueue = (!studioModeActive && snap.mode != PracticeMode::FreeSing && snap.totalExercises > 0);
+    const bool hasSong  = (studioModeActive && songSnap.loaded);
+    const bool canPlay  = hasQueue || hasSong;
+    const bool isPlaying = hasSong ? songSnap.playing : snap.playing;
+
+    playPauseButton.setEnabled(canPlay);
+    stopButton.setEnabled(canPlay);
     repeatKeyButton.setEnabled(hasQueue);
     keyDownButton.setEnabled(hasQueue);
     keyUpButton.setEnabled(hasQueue);
-    prevExButton.setEnabled(snap.totalExercises > 1);
-    nextExButton.setEnabled(snap.totalExercises > 1);
-    loopToggle.setEnabled(snap.mode == PracticeMode::SingleExercise);
+    prevExButton.setEnabled(hasQueue && snap.totalExercises > 1);
+    nextExButton.setEnabled(hasQueue && snap.totalExercises > 1);
+    loopToggle.setEnabled(hasQueue && snap.mode == PracticeMode::SingleExercise);
 
-    playPauseButton.setButtonText(snap.playing ? tr("ctrl.pause") : tr("ctrl.play"));
-    playPauseButton.setToggleState(snap.playing, juce::dontSendNotification);
+    playPauseButton.setButtonText(isPlaying ? tr("ctrl.pause") : tr("ctrl.play"));
+    playPauseButton.setToggleState(isPlaying, juce::dontSendNotification);
 
     recordButton.setToggleState(isRecording, juce::dontSendNotification);
     recordButton.setColour(juce::TextButton::buttonColourId, isRecording ? theme::pitchOff : theme::bgElevated);
@@ -288,7 +294,12 @@ void ControlDeck::updateTransportState(const SchedulerSnapshot& snap,
         updatingProgrammatically = false;
     }
 
-    if (hasQueue)
+    if (hasSong)
+    {
+        progressTimeLabel.setText(formatDuration(songSnap.positionSeconds) + " / " + formatDuration(songSnap.durationSeconds),
+                                  juce::dontSendNotification);
+    }
+    else if (hasQueue)
     {
         progressTimeLabel.setText(formatDuration(snap.elapsedSeconds) + " / ~" + formatDuration(snap.totalEstimatedSeconds),
                                   juce::dontSendNotification);

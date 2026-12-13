@@ -178,6 +178,26 @@ void BackingTrackPlayer::setPositionSeconds(double sec)
     stretcher.reset();
 }
 
+void BackingTrackPlayer::skipBySeconds(double deltaSec)
+{
+    const juce::SpinLock::ScopedLockType sl(lock);
+    if (!loaded || engineSampleRate <= 0.0) return;
+    const double curSec = readPosSamples / engineSampleRate;
+    const double lo = loopEnabled ? loopASec : 0.0;
+    const double hi = loopEnabled ? loopBSec : durationSeconds;
+    const double nextSec = std::clamp(curSec + deltaSec, lo, std::max(lo, hi));
+    readPosSamples = nextSec * engineSampleRate;
+    stretcher.reset();
+}
+
+void BackingTrackPlayer::restart()
+{
+    const juce::SpinLock::ScopedLockType sl(lock);
+    if (!loaded) return;
+    readPosSamples = loopEnabled ? (loopASec * engineSampleRate) : 0.0;
+    stretcher.reset();
+}
+
 void BackingTrackPlayer::setLoopA(double sec)
 {
     const juce::SpinLock::ScopedLockType sl(lock);
@@ -221,6 +241,16 @@ void BackingTrackPlayer::clearLoop()
 void BackingTrackPlayer::setVolume(float vol) noexcept
 {
     volume.store(std::clamp(vol, 0.0f, 1.5f), std::memory_order_relaxed);
+}
+
+void BackingTrackPlayer::setMuted(bool shouldMute) noexcept
+{
+    muted.store(shouldMute, std::memory_order_relaxed);
+}
+
+void BackingTrackPlayer::toggleMuted() noexcept
+{
+    muted.store(!muted.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 void BackingTrackPlayer::setTransposeSemitones(float semitones)
@@ -278,10 +308,7 @@ void BackingTrackPlayer::renderAndAdd(float* outL, float* outR, int numSamples) 
     if (!sl.isLocked() || !loaded || !playing || songBuffer.getNumSamples() <= 0)
         return;
 
-    const float gain = volume.load(std::memory_order_relaxed);
-    if (gain <= 0.0001f)
-        return;
-
+    const float gain = muted.load(std::memory_order_relaxed) ? 0.0f : volume.load(std::memory_order_relaxed);
     const bool bypassStretch = (std::abs(transposeSemitones) < 0.01f && std::abs(speedRatio - 1.0) < 0.005);
 
     if (bypassStretch)
@@ -292,10 +319,13 @@ void BackingTrackPlayer::renderAndAdd(float* outL, float* outR, int numSamples) 
         {
             const int n = std::min(chunk, numSamples - done);
             readFromSongWrappedLocked(scratchOutL.data(), scratchOutR.data(), n);
-            for (int i = 0; i < n; ++i)
+            if (gain > 0.0001f)
             {
-                if (outL != nullptr) outL[done + i] += scratchOutL[static_cast<size_t>(i)] * gain;
-                if (outR != nullptr) outR[done + i] += scratchOutR[static_cast<size_t>(i)] * gain;
+                for (int i = 0; i < n; ++i)
+                {
+                    if (outL != nullptr) outL[done + i] += scratchOutL[static_cast<size_t>(i)] * gain;
+                    if (outR != nullptr) outR[done + i] += scratchOutR[static_cast<size_t>(i)] * gain;
+                }
             }
             done += n;
         }
@@ -317,12 +347,15 @@ void BackingTrackPlayer::renderAndAdd(float* outL, float* outR, int numSamples) 
         float* outPtrs[2] = { scratchOutL.data(), scratchOutR.data() };
         stretcher.process(inPtrs, inN, outPtrs, outN);
 
-        for (int i = 0; i < outN; ++i)
+        if (gain > 0.0001f)
         {
-            const float l = std::clamp(scratchOutL[static_cast<size_t>(i)] * gain, -1.5f, 1.5f);
-            const float r = std::clamp(scratchOutR[static_cast<size_t>(i)] * gain, -1.5f, 1.5f);
-            if (outL != nullptr) outL[done + i] += l;
-            if (outR != nullptr) outR[done + i] += r;
+            for (int i = 0; i < outN; ++i)
+            {
+                const float l = std::clamp(scratchOutL[static_cast<size_t>(i)] * gain, -1.5f, 1.5f);
+                const float r = std::clamp(scratchOutR[static_cast<size_t>(i)] * gain, -1.5f, 1.5f);
+                if (outL != nullptr) outL[done + i] += l;
+                if (outR != nullptr) outR[done + i] += r;
+            }
         }
         done += outN;
     }
@@ -342,6 +375,7 @@ BackingTrackSnapshot BackingTrackPlayer::getSnapshot() const
     s.loopASeconds = loopASec;
     s.loopBSeconds = loopBSec;
     s.volume = volume.load(std::memory_order_relaxed);
+    s.muted = muted.load(std::memory_order_relaxed);
     s.transposeSemitones = transposeSemitones;
     s.speedRatio = speedRatio;
     return s;

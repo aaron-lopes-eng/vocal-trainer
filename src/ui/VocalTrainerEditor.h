@@ -8,6 +8,7 @@
 #include "TopMeterBar.h"
 #include "PitchGraphComponent.h"
 #include "RoutineSidebar.h"
+#include "SongTransportBar.h"
 #include "ControlDeck.h"
 #include "ExerciseEditorComponent.h"
 #include <vector>
@@ -39,7 +40,14 @@ private:
     theme::VocalLookAndFeel lookAndFeel;
     bool isStandalone = true;
     bool editorOverlayOpen = false;
-    bool songModeActive = false;
+    bool studioModeActive = false;
+
+    // Synced backing track metadata captured when recording with a song
+    bool recordingWithBacking = false;
+    juce::String recBackingFilePath;
+    double recBackingStartSec = 0.0;
+    float recBackingTranspose = 0.0f;
+    double recBackingSpeed = 1.0;
 
     // Rolling pitch analysis buffer (runs off the audio thread at 60Hz)
     PitchDetector pitchDetector { 2048 };
@@ -53,12 +61,15 @@ private:
     std::unique_ptr<TopMeterBar> topBar;
     std::unique_ptr<RoutineSidebar> sidebar;
     std::unique_ptr<PitchGraphComponent> pitchGraph;
+    std::unique_ptr<SongTransportBar> songTransportBar;
     std::unique_ptr<ControlDeck> controlDeck;
     std::unique_ptr<ExerciseEditorComponent> exerciseEditor;
 
     void timerCallback() override;
     void toggleCustomEditor();
-    void toggleTakeRecording();
+    void toggleTakeRecording(bool withBackingTrack);
+    void playTake(const TakeItem& take, bool withBacking);
+    void stopTakePlayback();
     void openStandaloneAudioSettings();
     void reloadActiveSelection();
     void applyLanguageChange(Language newPref);

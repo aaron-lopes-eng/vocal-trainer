@@ -364,6 +364,24 @@ void testBackingTrackPlayerAndYouTube()
     check(snap.playing && snap.positionSeconds >= 0.19 && snap.positionSeconds <= 0.72,
           "BackingTrackPlayer A/B loop wraps playhead cleanly within [0.2s, 0.7s]");
 
+    // Verify skip, restart, and mute controls
+    player.setLoopEnabled(false);
+    player.setPositionSeconds(0.5);
+    player.skipBySeconds(+0.4);
+    check(std::abs(player.getSnapshot().positionSeconds - 0.9) < 0.02,
+          "BackingTrackPlayer skipBySeconds(+0.4) advances position cleanly");
+    player.restart();
+    check(player.getSnapshot().positionSeconds < 0.02,
+          "BackingTrackPlayer restart() returns to 0.0s");
+    player.setMuted(true);
+    std::fill(outL.begin(), outL.end(), 0.0f);
+    std::fill(outR.begin(), outR.end(), 0.0f);
+    player.renderAndAdd(outL.data(), outR.data(), 512);
+    double mutedPeak = 0.0;
+    for (float v : outL) mutedPeak = std::max(mutedPeak, static_cast<double>(std::abs(v)));
+    check(mutedPeak < 1e-6 && player.getSnapshot().positionSeconds > 0.0,
+          "BackingTrackPlayer mute silences output while continuing playback timeline");
+
     tmpWav.deleteFile();
 }
 
@@ -421,6 +439,22 @@ void testTakeRecorderAndVocalMetrics()
     const auto loadedPts = vt::TakeRecorder::loadPitchTrace(pitchFile);
     check(loadedPts.size() == 45 && loadedPts.front().voiced,
           "TakeRecorder saves and loads synchronized pitch trace JSON");
+
+    // Verify TakeItem backing-track sync fields survive JSON round-trip
+    vt::TakeItem syncTake;
+    syncTake.id = "take_sync_1";
+    syncTake.name = "Chorus Take";
+    syncTake.wavFilePath = tmpTakeWav.getFullPathName();
+    syncTake.backingFilePath = "C:/Music/backing.flac";
+    syncTake.backingStartSeconds = 42.5;
+    syncTake.backingTranspose = -2.0f;
+    syncTake.backingSpeed = 0.90;
+    const auto parsedTake = vt::takeItemFromVar(vt::takeItemToVar(syncTake));
+    check(parsedTake.backingFilePath == "C:/Music/backing.flac"
+              && std::abs(parsedTake.backingStartSeconds - 42.5) < 0.01
+              && std::abs(parsedTake.backingTranspose - (-2.0f)) < 0.01f
+              && std::abs(parsedTake.backingSpeed - 0.90) < 0.01,
+          "TakeItem backing-track sync metadata survives JSON round-trip");
 
     tmpTakeWav.deleteFile();
     pitchFile.deleteFile();

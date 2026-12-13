@@ -2,20 +2,13 @@
 #include "Theme.h"
 #include "../model/Localization.h"
 #include <algorithm>
+#include <cmath>
 
 namespace vt
 {
 
 namespace
 {
-juce::String formatMmSs(double sec)
-{
-    const int s = std::max(0, static_cast<int>(std::floor(sec)));
-    const int m = s / 60;
-    const int r = s % 60;
-    return juce::String(m).paddedLeft('0', 2) + ":" + juce::String(r).paddedLeft('0', 2);
-}
-
 bool isSupportedAudioExt(const juce::String& path)
 {
     const auto ext = juce::File(path).getFileExtension().toLowerCase();
@@ -23,8 +16,10 @@ bool isSupportedAudioExt(const juce::String& path)
 }
 } // namespace
 
-SongPracticePanel::SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& player)
-    : library(lib), backingPlayer(player)
+SongPracticePanel::SongPracticePanel(PresetLibrary& lib,
+                                     BackingTrackPlayer& player,
+                                     BackingTrackPlayer& takePl)
+    : library(lib), backingPlayer(player), takePlayer(takePl)
 {
     openFileBtn.onClick = [this]
     {
@@ -51,55 +46,12 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& pla
     addAndMakeVisible(ytUrlEdit);
 
     ytImportBtn.setColour(juce::TextButton::buttonColourId, theme::accentIndigo);
-    ytImportBtn.onClick = [this]
-    {
-        importYouTubeUrl(ytUrlEdit.getText());
-    };
+    ytImportBtn.onClick = [this] { importYouTubeUrl(ytUrlEdit.getText()); };
     addAndMakeVisible(ytImportBtn);
 
     statusLabel.setFont(theme::makeFont(10.5f));
     statusLabel.setColour(juce::Label::textColourId, theme::textSecondary);
     addAndMakeVisible(statusLabel);
-
-    seekSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    seekSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    seekSlider.setRange(0.0, 1.0, 0.01);
-    seekSlider.onDragEnd = [this]
-    {
-        backingPlayer.setPositionSeconds(seekSlider.getValue());
-    };
-    seekSlider.onValueChange = [this]
-    {
-        if (!updatingControls && seekSlider.isMouseButtonDown())
-            backingPlayer.setPositionSeconds(seekSlider.getValue());
-    };
-    addAndMakeVisible(seekSlider);
-
-    timeLabel.setFont(theme::makeFont(10.5f, true));
-    timeLabel.setColour(juce::Label::textColourId, theme::accentCyan);
-    timeLabel.setJustificationType(juce::Justification::centredRight);
-    addAndMakeVisible(timeLabel);
-
-    playPauseBtn.setColour(juce::TextButton::buttonColourId, theme::accentIndigo);
-    playPauseBtn.onClick = [this] { backingPlayer.togglePlayPause(); };
-    stopBtn.onClick      = [this] { backingPlayer.stop(); };
-    addAndMakeVisible(playPauseBtn);
-    addAndMakeVisible(stopBtn);
-
-    setABtn.onClick = [this] { backingPlayer.setLoopA(currentPosSec); };
-    setBBtn.onClick = [this]
-    {
-        backingPlayer.setLoopB(currentPosSec);
-        backingPlayer.setLoopEnabled(true);
-        loopABToggle.setToggleState(true, juce::dontSendNotification);
-    };
-    loopABToggle.onClick = [this]
-    {
-        backingPlayer.setLoopEnabled(loopABToggle.getToggleState());
-    };
-    addAndMakeVisible(setABtn);
-    addAndMakeVisible(setBBtn);
-    addAndMakeVisible(loopABToggle);
 
     auto styleLbl = [&](juce::Label& l)
     {
@@ -160,7 +112,7 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& pla
         bool minor = false;
         if (sel >= 2)
         {
-            const int idx = sel - 2; // 0..23
+            const int idx = sel - 2;
             rootPc = idx / 2;
             minor = (idx % 2) == 1;
         }
@@ -170,8 +122,16 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& pla
     };
     addAndMakeVisible(scaleBox);
 
-    styleLbl(savedHeader);
-    songList.setRowHeight(34);
+    // Sub-tabs
+    subSongsBtn.onClick = [this] { setSubTab(SubTab::Songs); };
+    subTakesBtn.onClick = [this] { setSubTab(SubTab::Takes); };
+    subNotesBtn.onClick = [this] { setSubTab(SubTab::Notes); };
+    addAndMakeVisible(subSongsBtn);
+    addAndMakeVisible(subTakesBtn);
+    addAndMakeVisible(subNotesBtn);
+
+    // Sub-tab 1: Saved Songs
+    songList.setRowHeight(36);
     songList.setOutlineThickness(1);
     addAndMakeVisible(songList);
 
@@ -186,13 +146,147 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib, BackingTrackPlayer& pla
     };
     addAndMakeVisible(removeSongBtn);
 
+    // Sub-tab 2: Recorded Takes
+    takesList.setRowHeight(40);
+    takesList.setOutlineThickness(1);
+    addAndMakeVisible(takesList);
+
+    playStopTakeBtn.setColour(juce::TextButton::buttonColourId, theme::accentIndigo);
+    playStopTakeBtn.onClick = [this]
+    {
+        if (takePlayer.getSnapshot().playing)
+        {
+            if (onStopTakeRequested)
+                onStopTakeRequested();
+            return;
+        }
+        if (const auto* t = library.findTake(selectedTakeId))
+        {
+            if (onPlayTakeRequested)
+                onPlayTakeRequested(*t, withBackingToggle.getToggleState());
+        }
+    };
+    addAndMakeVisible(playStopTakeBtn);
+
+    withBackingToggle.setToggleState(true, juce::dontSendNotification);
+    addAndMakeVisible(withBackingToggle);
+
+    ghostToggle.onClick = [this]
+    {
+        ghostEnabled = ghostToggle.getToggleState();
+        if (onTakePitchOverlayChanged)
+        {
+            if (ghostEnabled)
+            {
+                if (const auto* t = library.findTake(selectedTakeId))
+                {
+                    auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(juce::File(t->wavFilePath)));
+                    onTakePitchOverlayChanged(pts, true);
+                }
+            }
+            else
+            {
+                onTakePitchOverlayChanged({}, true);
+            }
+        }
+    };
+    addAndMakeVisible(ghostToggle);
+
+    openTakesFolderBtn.onClick = []
+    {
+        auto dir = TakeRecorder::getTakesDirectory();
+        if (!dir.exists())
+            dir.createDirectory();
+        dir.revealToUser();
+    };
+    addAndMakeVisible(openTakesFolderBtn);
+
+    deleteTakeBtn.onClick = [this]
+    {
+        if (const auto* t = library.findTake(selectedTakeId))
+        {
+            if (onStopTakeRequested)
+                onStopTakeRequested();
+            const juce::File wav(t->wavFilePath);
+            wav.deleteFile();
+            TakeRecorder::getPitchFileForWav(wav).deleteFile();
+            library.deleteTake(selectedTakeId);
+            library.saveDefault();
+            selectedTakeId.clear();
+            refreshTakesList();
+        }
+    };
+    addAndMakeVisible(deleteTakeBtn);
+
+    // Sub-tab 3: Lesson Notes
+    styleLbl(notesHeader);
+    lessonNotesEdit.setMultiLine(true);
+    lessonNotesEdit.setReturnKeyStartsNewLine(true);
+    lessonNotesEdit.setScrollbarsShown(true);
+    lessonNotesEdit.setText(library.getProfile().lessonNotes, juce::dontSendNotification);
+    lessonNotesEdit.onTextChange = [this]
+    {
+        library.getProfile().lessonNotes = lessonNotesEdit.getText();
+        library.saveDefault();
+    };
+    addAndMakeVisible(lessonNotesEdit);
+
     refreshLanguage();
+    setSubTab(SubTab::Songs);
     refreshSongList();
+    refreshTakesList();
 }
 
 SongPracticePanel::~SongPracticePanel()
 {
     ytImporter.cancelPending();
+}
+
+void SongPracticePanel::showTakesSubTab()
+{
+    setSubTab(SubTab::Takes);
+}
+
+void SongPracticePanel::setSubTab(SubTab t)
+{
+    activeSubTab = t;
+    subSongsBtn.setToggleState(t == SubTab::Songs, juce::dontSendNotification);
+    subTakesBtn.setToggleState(t == SubTab::Takes, juce::dontSendNotification);
+    subNotesBtn.setToggleState(t == SubTab::Notes, juce::dontSendNotification);
+
+    const bool sVis = (t == SubTab::Songs);
+    const bool tVis = (t == SubTab::Takes);
+    const bool nVis = (t == SubTab::Notes);
+
+    songList.setVisible(sVis);
+    removeSongBtn.setVisible(sVis);
+
+    takesList.setVisible(tVis);
+    playStopTakeBtn.setVisible(tVis);
+    withBackingToggle.setVisible(tVis);
+    ghostToggle.setVisible(tVis);
+    openTakesFolderBtn.setVisible(tVis);
+    deleteTakeBtn.setVisible(tVis);
+
+    notesHeader.setVisible(nVis);
+    lessonNotesEdit.setVisible(nVis);
+
+    resized();
+    repaint();
+}
+
+juce::String SongPracticePanel::getActiveSongSourceUrl() const
+{
+    if (const auto* s = library.findSong(activeSongId))
+        return s->sourceUrl;
+    return {};
+}
+
+juce::String SongPracticePanel::getActiveSongFilePath() const
+{
+    if (const auto* s = library.findSong(activeSongId))
+        return s->filePath;
+    return {};
 }
 
 void SongPracticePanel::setStatus(const juce::String& text, bool isError)
@@ -225,16 +319,24 @@ void SongPracticePanel::refreshLanguage()
     openFileBtn.setButtonText(tr("song.openFile"));
     ytUrlEdit.setTextToShowWhenEmpty(tr("song.ytPlaceholder"), theme::textMuted);
     ytImportBtn.setButtonText(tr("song.ytImport"));
-    stopBtn.setButtonText(tr("song.stop"));
-    setABtn.setButtonText(tr("song.setA"));
-    setBBtn.setButtonText(tr("song.setB"));
-    loopABToggle.setButtonText(tr("song.loopAB"));
     transposeLbl.setText(tr("song.transpose"), juce::dontSendNotification);
     speedLbl.setText(tr("song.speed"), juce::dontSendNotification);
     volLbl.setText(tr("song.volume"), juce::dontSendNotification);
     scaleLbl.setText(tr("song.scaleKey"), juce::dontSendNotification);
-    savedHeader.setText(tr("song.savedList"), juce::dontSendNotification);
+
+    subSongsBtn.setButtonText(tr("tab.songs"));
+    subTakesBtn.setButtonText(tr("tab.takes"));
+    subNotesBtn.setButtonText(tr("tab.notes"));
     removeSongBtn.setButtonText(tr("song.remove"));
+
+    playStopTakeBtn.setButtonText(takePlayer.getSnapshot().playing ? tr("takes.stop") : tr("takes.play"));
+    withBackingToggle.setButtonText(tr("takes.withBacking"));
+    ghostToggle.setButtonText(tr("takes.ghost"));
+    openTakesFolderBtn.setButtonText(tr("takes.openFolder"));
+    deleteTakeBtn.setButtonText(tr("takes.delete"));
+    notesHeader.setText(tr("takes.notesHeader"), juce::dontSendNotification);
+    lessonNotesEdit.setTextToShowWhenEmpty(tr("takes.notesPlaceholder"), theme::textMuted);
+
     populateScaleBox();
     if (statusLabel.getText().isEmpty())
         setStatus(tr("song.dropHint"), false);
@@ -246,6 +348,20 @@ void SongPracticePanel::refreshSongList()
     songList.updateContent();
     removeSongBtn.setEnabled(activeSongId.isNotEmpty());
     songList.repaint();
+}
+
+void SongPracticePanel::refreshTakesList()
+{
+    if (selectedTakeId.isEmpty() && !library.getTakes().empty())
+        selectedTakeId = library.getTakes().front().id;
+    takesList.updateContent();
+    const auto* selTake = library.findTake(selectedTakeId);
+    const bool hasSel = (selTake != nullptr);
+    playStopTakeBtn.setEnabled(hasSel);
+    withBackingToggle.setEnabled(hasSel && selTake->backingFilePath.isNotEmpty());
+    ghostToggle.setEnabled(hasSel);
+    deleteTakeBtn.setEnabled(hasSel);
+    takesList.repaint();
 }
 
 bool SongPracticePanel::loadLocalAudioFile(const juce::File& file,
@@ -265,7 +381,6 @@ bool SongPracticePanel::loadLocalAudioFile(const juce::File& file,
     item.filePath = file.getFullPathName();
     item.sourceUrl = sourceUrl;
 
-    // Preserve existing settings if already in library
     for (const auto& existing : library.getSongs())
     {
         if (existing.filePath == item.filePath)
@@ -398,40 +513,11 @@ void SongPracticePanel::importYouTubeUrl(const juce::String& url)
         });
 }
 
-void SongPracticePanel::updatePlaybackState(const BackingTrackSnapshot& snap)
+void SongPracticePanel::updatePlaybackState(const BackingTrackSnapshot& /*songSnap*/,
+                                            const BackingTrackSnapshot& takeSnap)
 {
-    currentDurationSec = snap.durationSeconds;
-    currentPosSec = snap.positionSeconds;
-
-    playPauseBtn.setEnabled(snap.loaded);
-    stopBtn.setEnabled(snap.loaded);
-    setABtn.setEnabled(snap.loaded);
-    setBBtn.setEnabled(snap.loaded);
-    loopABToggle.setEnabled(snap.loaded);
-    seekSlider.setEnabled(snap.loaded);
-
-    playPauseBtn.setButtonText(snap.playing ? tr("song.pause") : tr("song.play"));
-    playPauseBtn.setToggleState(snap.playing, juce::dontSendNotification);
-
-    updatingControls = true;
-    if (snap.loaded && snap.durationSeconds > 0.1)
-    {
-        if (!seekSlider.isMouseButtonDown())
-        {
-            seekSlider.setRange(0.0, snap.durationSeconds, 0.05);
-            seekSlider.setValue(snap.positionSeconds, juce::dontSendNotification);
-        }
-        juce::String t = formatMmSs(snap.positionSeconds) + " / " + formatMmSs(snap.durationSeconds);
-        if (snap.loopEnabled)
-            t += "  [A-B]";
-        timeLabel.setText(t, juce::dontSendNotification);
-    }
-    else
-    {
-        timeLabel.setText("00:00 / 00:00", juce::dontSendNotification);
-    }
-    loopABToggle.setToggleState(snap.loopEnabled, juce::dontSendNotification);
-    updatingControls = false;
+    playStopTakeBtn.setButtonText(takeSnap.playing ? tr("takes.stop") : tr("takes.play"));
+    playStopTakeBtn.setToggleState(takeSnap.playing, juce::dontSendNotification);
 }
 
 // ----- Drag & Drop -----
@@ -495,8 +581,9 @@ void SongPracticePanel::resized()
 {
     auto area = getLocalBounds();
 
-    openFileBtn.setBounds(area.removeFromTop(28));
-    area.removeFromTop(6);
+    // Backing Track / YouTube import controls
+    openFileBtn.setBounds(area.removeFromTop(26));
+    area.removeFromTop(5);
 
     auto ytRow = area.removeFromTop(26);
     ytImportBtn.setBounds(ytRow.removeFromRight(76));
@@ -507,55 +594,65 @@ void SongPracticePanel::resized()
     statusLabel.setBounds(area.removeFromTop(18));
     area.removeFromTop(6);
 
-    // Seek + time
-    auto seekRow = area.removeFromTop(22);
-    timeLabel.setBounds(seekRow.removeFromRight(106));
-    seekSlider.setBounds(seekRow);
-    area.removeFromTop(4);
-
-    // Play / Stop
-    auto playRow = area.removeFromTop(26);
-    stopBtn.setBounds(playRow.removeFromRight(62));
-    playRow.removeFromRight(4);
-    playPauseBtn.setBounds(playRow);
-    area.removeFromTop(6);
-
-    // Loop A/B
-    auto loopRow = area.removeFromTop(24);
-    setABtn.setBounds(loopRow.removeFromLeft(66));
-    loopRow.removeFromLeft(4);
-    setBBtn.setBounds(loopRow.removeFromLeft(66));
-    loopRow.removeFromLeft(4);
-    loopABToggle.setBounds(loopRow);
-    area.removeFromTop(6);
-
     // Transpose / Speed / Volume / Scale
     auto rowT = area.removeFromTop(22);
-    transposeLbl.setBounds(rowT.removeFromLeft(64));
+    transposeLbl.setBounds(rowT.removeFromLeft(62));
     transposeSlider.setBounds(rowT);
     area.removeFromTop(4);
 
     auto rowS = area.removeFromTop(22);
-    speedLbl.setBounds(rowS.removeFromLeft(64));
+    speedLbl.setBounds(rowS.removeFromLeft(62));
     speedSlider.setBounds(rowS);
     area.removeFromTop(4);
 
     auto rowV = area.removeFromTop(22);
-    volLbl.setBounds(rowV.removeFromLeft(64));
+    volLbl.setBounds(rowV.removeFromLeft(62));
     volSlider.setBounds(rowV);
-    area.removeFromTop(6);
+    area.removeFromTop(5);
 
     auto rowK = area.removeFromTop(24);
-    scaleLbl.setBounds(rowK.removeFromLeft(64));
+    scaleLbl.setBounds(rowK.removeFromLeft(62));
     scaleBox.setBounds(rowK);
+    area.removeFromTop(10);
+
+    // Sub-tab selector (Songs | Takes | Notes)
+    auto subRow = area.removeFromTop(26);
+    const int sw = subRow.getWidth() / 3;
+    subSongsBtn.setBounds(subRow.removeFromLeft(sw).reduced(1, 0));
+    subTakesBtn.setBounds(subRow.removeFromLeft(sw).reduced(1, 0));
+    subNotesBtn.setBounds(subRow.reduced(1, 0));
     area.removeFromTop(8);
 
-    auto hdrRow = area.removeFromTop(20);
-    removeSongBtn.setBounds(hdrRow.removeFromRight(66));
-    savedHeader.setBounds(hdrRow);
-    area.removeFromTop(4);
+    if (activeSubTab == SubTab::Songs)
+    {
+        removeSongBtn.setBounds(area.removeFromBottom(26));
+        area.removeFromBottom(6);
+        songList.setBounds(area);
+    }
+    else if (activeSubTab == SubTab::Takes)
+    {
+        auto bot2 = area.removeFromBottom(26);
+        area.removeFromBottom(4);
+        auto bot1 = area.removeFromBottom(26);
+        area.removeFromBottom(4);
+        auto bot0 = area.removeFromBottom(24);
+        area.removeFromBottom(6);
+        takesList.setBounds(area);
 
-    songList.setBounds(area);
+        withBackingToggle.setBounds(bot0.removeFromLeft(bot0.getWidth() / 2));
+        ghostToggle.setBounds(bot0);
+
+        playStopTakeBtn.setBounds(bot1);
+
+        deleteTakeBtn.setBounds(bot2.removeFromRight(68));
+        bot2.removeFromRight(4);
+        openTakesFolderBtn.setBounds(bot2);
+    }
+    else
+    {
+        notesHeader.setBounds(area.removeFromTop(18));
+        lessonNotesEdit.setBounds(area);
+    }
 }
 
 // ----- SongListModel -----
@@ -604,6 +701,58 @@ void SongPracticePanel::SongListModel::listBoxItemClicked(int row, const juce::M
     const auto& list = owner.library.getSongs();
     if (row >= 0 && row < static_cast<int>(list.size()))
         owner.loadSongItem(list[static_cast<size_t>(row)]);
+}
+
+// ----- TakeListModel -----
+
+int SongPracticePanel::TakeListModel::getNumRows()
+{
+    return static_cast<int>(owner.library.getTakes().size());
+}
+
+void SongPracticePanel::TakeListModel::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected)
+{
+    const auto& list = owner.library.getTakes();
+    if (row < 0 || row >= static_cast<int>(list.size()))
+        return;
+
+    const auto& t = list[static_cast<size_t>(row)];
+    const bool isCurrent = (t.id == owner.selectedTakeId) || selected;
+
+    auto rect = juce::Rectangle<float>(2.0f, 1.5f, static_cast<float>(width - 4), static_cast<float>(height - 3));
+    g.setColour(isCurrent ? theme::accentIndigo.withAlpha(0.30f) : theme::bgDeep.withAlpha(0.65f));
+    g.fillRoundedRectangle(rect, 5.0f);
+    if (isCurrent)
+    {
+        g.setColour(theme::accentCyan.withAlpha(0.75f));
+        g.drawRoundedRectangle(rect, 5.0f, 1.0f);
+    }
+
+    auto inner = rect.toNearestInt().reduced(8, 3);
+    g.setColour(theme::textPrimary);
+    g.setFont(theme::makeFont(11.5f, isCurrent));
+    g.drawText(t.name, inner.removeFromTop(16), juce::Justification::centredLeft, true);
+
+    const juce::String biasStr = (t.avgBiasCents >= 0.0 ? "+" : "") + juce::String(static_cast<int>(std::round(t.avgBiasCents))) + " ct";
+    juce::String meta = formatDuration(t.durationSeconds)
+                        + u8("  ·  ") + juce::String(static_cast<int>(std::round(t.inTunePercent))) + "% " + tr("metrics.inTune")
+                        + u8("  ·  ") + biasStr;
+    if (t.backingFilePath.isNotEmpty())
+        meta += u8("  ·  ") + tr("song.dryWavHint");
+
+    g.setColour(theme::textSecondary);
+    g.setFont(theme::makeFont(9.5f));
+    g.drawText(meta, inner, juce::Justification::centredLeft, true);
+}
+
+void SongPracticePanel::TakeListModel::listBoxItemClicked(int row, const juce::MouseEvent&)
+{
+    const auto& list = owner.library.getTakes();
+    if (row >= 0 && row < static_cast<int>(list.size()))
+    {
+        owner.selectedTakeId = list[static_cast<size_t>(row)].id;
+        owner.refreshTakesList();
+    }
 }
 
 } // namespace vt
