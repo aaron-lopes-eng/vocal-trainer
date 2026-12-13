@@ -3,7 +3,11 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../model/PresetLibrary.h"
 #include "../audio/ExerciseScheduler.h"
+#include "../audio/BackingTrackPlayer.h"
+#include "SongPracticePanel.h"
+#include "TakesPanel.h"
 #include <functional>
+#include <memory>
 
 namespace vt
 {
@@ -11,15 +15,25 @@ namespace vt
 class RoutineSidebar final : public juce::Component
 {
 public:
-    explicit RoutineSidebar(const PresetLibrary& lib);
+    RoutineSidebar(PresetLibrary& lib, BackingTrackPlayer& backingPlayer, BackingTrackPlayer& takePlayer);
 
     void refreshFromLibrary();
     void refreshLanguage();
-    void updateActiveState(const SchedulerSnapshot& snap);
+    void updateActiveState(const SchedulerSnapshot& snap,
+                           const BackingTrackSnapshot& songSnap,
+                           const BackingTrackSnapshot& takeSnap);
+
+    bool isInSongMode() const noexcept { return activeTab == Tab::Songs; }
+    void selectSongsTab();
+    void selectTakesTab();
+
+    SongPracticePanel& getSongPanel() noexcept { return *songPanel; }
+    TakesPanel& getTakesPanel() noexcept { return *takesPanel; }
 
     std::function<void(const juce::String& routineId)> onRoutineSelected;
     std::function<void(int stepIndex)> onRoutineStepClicked;
     std::function<void(const juce::String& exerciseId)> onExerciseSelected;
+    std::function<void()> onSongModeSelected;
     std::function<void()> onFreeSingSelected;
     std::function<void()> onOpenCustomEditor;
 
@@ -27,7 +41,7 @@ public:
     void resized() override;
 
 private:
-    enum class Tab { WarmUps = 0, Exercises = 1, Free = 2 };
+    enum class Tab { WarmUps = 0, Exercises = 1, Songs = 2, Takes = 3, Free = 4 };
 
     struct RoutineListModel final : public juce::ListBoxModel
     {
@@ -56,7 +70,7 @@ private:
         void listBoxItemClicked(int row, const juce::MouseEvent&) override;
     };
 
-    const PresetLibrary& library;
+    PresetLibrary& library;
     Tab activeTab = Tab::WarmUps;
 
     juce::String selectedRoutineId;
@@ -64,9 +78,11 @@ private:
     int activePlayingStepIndex = -1;
     bool isPlayingRoutine = false;
 
-    juce::TextButton tabWarmUps { "Warm-Ups" };
-    juce::TextButton tabExercises { "Exercises" };
-    juce::TextButton tabFree { "Free" };
+    juce::TextButton tabWarmUps;
+    juce::TextButton tabExercises;
+    juce::TextButton tabSongs;
+    juce::TextButton tabTakes;
+    juce::TextButton tabFree;
 
     RoutineListModel routineModel { *this };
     StepListModel stepModel { *this };
@@ -76,12 +92,15 @@ private:
     juce::ListBox stepList { "RoutineSteps", &stepModel };
     juce::ListBox exerciseList { "Exercises", &exerciseModel };
 
-    juce::Label routinesHeader { {}, "WARM-UP ROUTINES" };
-    juce::Label stepsHeader { {}, "ROUTINE STEPS" };
-    juce::Label exercisesHeader { {}, "ALL EXERCISES" };
+    juce::Label routinesHeader;
+    juce::Label stepsHeader;
+    juce::Label exercisesHeader;
     juce::Label freeInfoLabel;
 
-    juce::TextButton addCustomButton { "+ Custom Exercise / Routine" };
+    std::unique_ptr<SongPracticePanel> songPanel;
+    std::unique_ptr<TakesPanel> takesPanel;
+
+    juce::TextButton addCustomButton;
 
     void setTab(Tab t, bool notify);
 };

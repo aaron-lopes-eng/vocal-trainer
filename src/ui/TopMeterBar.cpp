@@ -80,14 +80,16 @@ void TopMeterBar::setEditorToggleState(bool editorOpen)
 void TopMeterBar::updateReadout(const PitchResult& pitch,
                                 float inputPeak,
                                 float noiseGateDb,
-                                const SchedulerSnapshot& sched)
+                                const SchedulerSnapshot& sched,
+                                bool songModeActive)
 {
     latestPitch = pitch;
     latestPeak = inputPeak;
     latestGateDb = noiseGateDb;
-    hasTarget = sched.hasActiveTarget;
+    hasTarget = sched.hasActiveTarget && !songModeActive;
     targetMidi = sched.activeTargetMidi;
     practiceMode = sched.mode;
+    inSongMode = songModeActive;
 
     if (pitch.voiced)
     {
@@ -141,9 +143,11 @@ void TopMeterBar::paint(juce::Graphics& g)
     g.setFont(theme::makeFont(15.5f, true));
     g.drawText(tr("app.title"), brandArea.removeFromTop(24), juce::Justification::centredLeft);
 
-    const juce::String modeLabel = (practiceMode == PracticeMode::FreeSing)
-                                       ? tr("mode.free")
-                                       : (practiceMode == PracticeMode::Routine ? tr("mode.routine") : tr("mode.exercise"));
+    const juce::String modeLabel = inSongMode
+                                       ? tr("mode.song")
+                                       : ((practiceMode == PracticeMode::FreeSing)
+                                              ? tr("mode.free")
+                                              : (practiceMode == PracticeMode::Routine ? tr("mode.routine") : tr("mode.exercise")));
     auto pillArea = brandArea.removeFromTop(18).withWidth(148).toFloat();
     g.setColour(theme::accentIndigo.withAlpha(0.25f));
     g.fillRoundedRectangle(pillArea, 4.0f);

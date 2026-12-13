@@ -98,6 +98,31 @@ struct VoiceTypePreset
     int passaggio2Midi;
 };
 
+struct SongItem
+{
+    juce::String id;
+    juce::String title;
+    juce::String filePath;
+    juce::String sourceUrl;
+    juce::String notes;
+    float preferredTranspose = 0.0f;
+    double preferredSpeed = 1.0;
+    int scaleRootPitchClass = -1; // -1 = Off, 0..11 = C..B
+    bool scaleIsMinor = false;
+};
+
+struct TakeItem
+{
+    juce::String id;
+    juce::String name;
+    juce::String contextLabel;
+    juce::String wavFilePath;
+    double durationSeconds = 0.0;
+    double inTunePercent = 0.0;
+    double avgBiasCents = 0.0;
+    juce::String createdIso;
+};
+
 struct UserProfile
 {
     juce::String voiceTypeName = "Baritone / Tenor";
@@ -108,10 +133,12 @@ struct UserProfile
     float noiseGateDb = -46.0f;
     float inputGainDb = 0.0f;
     float guideVolume = 0.65f;
+    float backingVolume = 0.75f;
     bool monitorDry = false;
     InputChannelMode inputChannelMode = InputChannelMode::StereoSum;
     Language language = Language::Auto;
     juce::String lastSelectedRoutineId = "routine_10min";
+    juce::String lessonNotes;
 };
 
 std::vector<VoiceTypePreset> getVoiceTypePresets();
@@ -144,5 +171,11 @@ Routine routineFromVar(const juce::var& v);
 
 juce::var profileToVar(const UserProfile& p);
 UserProfile profileFromVar(const juce::var& v);
+
+juce::var songItemToVar(const SongItem& s);
+SongItem songItemFromVar(const juce::var& v);
+
+juce::var takeItemToVar(const TakeItem& t);
+TakeItem takeItemFromVar(const juce::var& v);
 
 } // namespace vt

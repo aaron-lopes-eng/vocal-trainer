@@ -15,10 +15,13 @@ public:
 
     void syncFromProfile(const UserProfile& profile);
     void refreshLanguage();
-    void updateTransportState(const SchedulerSnapshot& snap);
+    void updateTransportState(const SchedulerSnapshot& snap,
+                              bool isRecording,
+                              double recordingSeconds);
 
     std::function<void()> onPlayPause;
     std::function<void()> onStop;
+    std::function<void()> onToggleRecord;
     std::function<void()> onRepeatKey;
     std::function<void(int delta)> onStepKey;
     std::function<void(int delta)> onStepExercise;
@@ -37,6 +40,7 @@ private:
     // Row 1: Transport
     juce::TextButton playPauseButton { "Play (Space)" };
     juce::TextButton stopButton { "Stop" };
+    juce::TextButton recordButton { "Rec" };
     juce::TextButton repeatKeyButton { "Repeat Key (R)" };
     juce::TextButton keyDownButton { "Key -" };
     juce::TextButton keyUpButton { "Key +" };

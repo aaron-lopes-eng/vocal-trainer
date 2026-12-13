@@ -24,17 +24,27 @@ public:
 
     const std::vector<Exercise>& getExercises() const noexcept { return exercises; }
     const std::vector<Routine>& getRoutines() const noexcept { return routines; }
+    const std::vector<SongItem>& getSongs() const noexcept { return songs; }
+    const std::vector<TakeItem>& getTakes() const noexcept { return takes; }
     const UserProfile& getProfile() const noexcept { return profile; }
     UserProfile& getProfile() noexcept { return profile; }
 
     const Exercise* findExercise(const juce::String& id) const noexcept;
     const Routine* findRoutine(const juce::String& id) const noexcept;
+    const SongItem* findSong(const juce::String& id) const noexcept;
+    const TakeItem* findTake(const juce::String& id) const noexcept;
 
     void upsertExercise(const Exercise& ex);
     bool deleteExercise(const juce::String& id);
 
     void upsertRoutine(const Routine& routine);
     bool deleteRoutine(const juce::String& id);
+
+    void upsertSong(const SongItem& song);
+    bool deleteSong(const juce::String& id);
+
+    void addTake(const TakeItem& take);
+    bool deleteTake(const juce::String& id);
 
     void setProfile(const UserProfile& p) { profile = p; }
 
@@ -43,6 +53,8 @@ public:
 private:
     std::vector<Exercise> exercises;
     std::vector<Routine> routines;
+    std::vector<SongItem> songs;
+    std::vector<TakeItem> takes;
     UserProfile profile;
 
     void ensureBuiltInsPresent();

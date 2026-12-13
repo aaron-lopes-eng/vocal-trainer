@@ -17,7 +17,8 @@ public:
     void updateReadout(const PitchResult& pitch,
                        float inputPeak,
                        float noiseGateDb,
-                       const SchedulerSnapshot& sched);
+                       const SchedulerSnapshot& sched,
+                       bool songModeActive);
 
     void setEditorToggleState(bool editorOpen);
     void syncLanguage(Language pref);
@@ -38,6 +39,7 @@ private:
     bool hasTarget = false;
     double targetMidi = 0.0;
     PracticeMode practiceMode = PracticeMode::Routine;
+    bool inSongMode = false;
     bool isEditorOpen = false;
     bool updatingLangBox = false;
 

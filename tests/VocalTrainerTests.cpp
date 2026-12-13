@@ -1,6 +1,10 @@
 #include "audio/PitchDetector.h"
 #include "audio/PianoGuideSynth.h"
 #include "audio/ExerciseScheduler.h"
+#include "audio/BackingTrackPlayer.h"
+#include "audio/YouTubeAudioImporter.h"
+#include "audio/TakeRecorder.h"
+#include "audio/VocalMetrics.h"
 #include "model/PresetLibrary.h"
 #include "model/Localization.h"
 #include <cmath>
@@ -281,6 +285,143 @@ void testLocalizationAndUtf8()
     loc.setLanguagePreference(vt::Language::Auto);
 }
 
+void testBackingTrackPlayerAndYouTube()
+{
+    // 1. YouTube URL parser validation
+    check(vt::YouTubeAudioImporter::extractVideoId("https://www.youtube.com/watch?v=ck1pzgy07ZU") == "ck1pzgy07ZU",
+          "YouTube parser extracts standard watch?v= ID");
+    check(vt::YouTubeAudioImporter::extractVideoId("https://youtu.be/ck1pzgy07ZU?t=30") == "ck1pzgy07ZU",
+          "YouTube parser extracts youtu.be shortlink ID");
+    check(vt::YouTubeAudioImporter::extractVideoId("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1") == "dQw4w9WgXcQ",
+          "YouTube parser extracts music.youtube.com ID");
+    check(!vt::YouTubeAudioImporter::isValidYouTubeUrl("https://example.com/song.mp3"),
+          "YouTube parser rejects non-YouTube URL");
+
+    check(vt::YouTubeAudioImporter::findYtDlpExecutable().existsAsFile(),
+          "YouTubeAudioImporter locates yt-dlp.exe");
+    check(vt::YouTubeAudioImporter::findFfmpegDirectory().isDirectory(),
+          "YouTubeAudioImporter locates ffmpeg directory");
+
+    // 2. Write temporary stereo WAV and test BackingTrackPlayer (A/B loop + Signalsmith Stretch)
+    constexpr double sr = 48000.0;
+    const auto tmpWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                            .getChildFile("vt_test_backing.wav");
+    tmpWav.deleteFile();
+    {
+        auto stream = std::unique_ptr<juce::FileOutputStream>(tmpWav.createOutputStream());
+        juce::WavAudioFormat wavFmt;
+        std::unique_ptr<juce::AudioFormatWriter> writer(wavFmt.createWriterFor(stream.get(), sr, 2, 16, {}, 0));
+        check(writer != nullptr, "Created temporary test backing WAV");
+        if (writer != nullptr)
+        {
+            stream.release();
+            juce::AudioBuffer<float> buf(2, static_cast<int>(sr * 2.0));
+            for (int i = 0; i < buf.getNumSamples(); ++i)
+            {
+                const float v = static_cast<float>(0.4 * std::sin(kTwoPi * 440.0 * static_cast<double>(i) / sr));
+                buf.setSample(0, i, v);
+                buf.setSample(1, i, v);
+            }
+            writer->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
+        }
+    }
+
+    vt::BackingTrackPlayer player;
+    player.prepare(sr, 512);
+    juce::String err;
+    check(player.loadFile(tmpWav, "Test Track", &err), "BackingTrackPlayer loads WAV file cleanly");
+
+    player.setLoopRange(0.2, 0.7);
+    player.setLoopEnabled(true);
+    player.setPositionSeconds(0.2);
+    player.setTransposeSemitones(2.0f);
+    player.setSpeedRatio(0.85);
+    player.play();
+
+    std::vector<float> outL(512, 0.0f), outR(512, 0.0f);
+    double peak = 0.0;
+    bool finite = true;
+    for (int b = 0; b < 90; ++b) // ~0.96s of playback (> loop length 0.5s)
+    {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        player.renderAndAdd(outL.data(), outR.data(), 512);
+        for (int i = 0; i < 512; ++i)
+        {
+            if (!std::isfinite(outL[static_cast<size_t>(i)]) || !std::isfinite(outR[static_cast<size_t>(i)]))
+                finite = false;
+            peak = std::max(peak, static_cast<double>(std::abs(outL[static_cast<size_t>(i)])));
+        }
+    }
+
+    const auto snap = player.getSnapshot();
+    check(finite && peak > 0.01 && peak <= 1.5,
+          "BackingTrackPlayer renders finite transposed & time-stretched audio (peak=" + std::to_string(peak) + ")");
+    check(snap.playing && snap.positionSeconds >= 0.19 && snap.positionSeconds <= 0.72,
+          "BackingTrackPlayer A/B loop wraps playhead cleanly within [0.2s, 0.7s]");
+
+    tmpWav.deleteFile();
+}
+
+void testTakeRecorderAndVocalMetrics()
+{
+    // 1. VocalMetrics accuracy + bias + synthesized 5.5 Hz / +-45 cents vibrato
+    vt::VocalMetrics metrics;
+    vt::PitchResult steady;
+    steady.voiced = true;
+    steady.midiNote = 60.05; // +5 cents above C4
+    steady.nearestMidiNote = 60;
+    steady.centsOff = 5.0;
+    for (int i = 0; i < 30; ++i)
+        metrics.pushMeasurement(static_cast<double>(i) / 60.0, steady, true, 60.0);
+
+    auto m1 = metrics.getSnapshot();
+    check(m1.inTunePercent >= 99.0 && std::abs(m1.avgBiasCents - 5.0) < 0.5,
+          "VocalMetrics scores steady +5ct pitch as 100% in-tune with +5ct bias");
+
+    metrics.resetSession();
+    for (int i = 0; i < 72; ++i) // 1.2s at 60Hz
+    {
+        const double t = static_cast<double>(i) / 60.0;
+        const double vibCents = 45.0 * std::sin(kTwoPi * 5.5 * t);
+        vt::PitchResult p;
+        p.voiced = true;
+        p.midiNote = 69.0 + (vibCents / 100.0);
+        p.nearestMidiNote = 69;
+        p.centsOff = vibCents;
+        metrics.pushMeasurement(t, p, true, 69.0);
+    }
+    auto m2 = metrics.getSnapshot();
+    check(m2.vibratoActive && m2.vibratoRateHz >= 4.8 && m2.vibratoRateHz <= 6.2
+              && m2.vibratoExtentCents >= 32.0 && m2.vibratoExtentCents <= 58.0,
+          "VocalMetrics detects 5.5 Hz / +-45ct vibrato (got "
+              + std::to_string(m2.vibratoRateHz) + " Hz, +-" + std::to_string(m2.vibratoExtentCents) + " ct)");
+
+    // 2. TakeRecorder WAV + pitch JSON round-trip
+    const auto tmpTakeWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("vt_test_take.wav");
+    vt::TakeRecorder rec;
+    check(rec.startRecording(48000.0, "Unit Test Take", tmpTakeWav), "TakeRecorder starts WAV recording");
+
+    std::vector<float> block(512, 0.1f);
+    for (int b = 0; b < 45; ++b)
+    {
+        rec.writeMonoSamples(block.data(), 512);
+        rec.appendPitchSample(60.0 + 0.01 * b, 2.0, true);
+    }
+    const auto meta = rec.stopRecording(92.0, -1.5);
+    check(tmpTakeWav.existsAsFile() && tmpTakeWav.getSize() > 4096 && meta.durationSeconds > 0.4,
+          "TakeRecorder flushes valid WAV file");
+
+    const auto pitchFile = vt::TakeRecorder::getPitchFileForWav(tmpTakeWav);
+    const auto loadedPts = vt::TakeRecorder::loadPitchTrace(pitchFile);
+    check(loadedPts.size() == 45 && loadedPts.front().voiced,
+          "TakeRecorder saves and loads synchronized pitch trace JSON");
+
+    tmpTakeWav.deleteFile();
+    pitchFile.deleteFile();
+}
+
 } // namespace
 
 int main()
@@ -289,6 +430,8 @@ int main()
     testPresetsAndJsonRoundTrip();
     testSchedulerAndSynth();
     testLocalizationAndUtf8();
+    testBackingTrackPlayerAndYouTube();
+    testTakeRecorderAndVocalMetrics();
 
     if (gFailures == 0)
     {

@@ -42,15 +42,19 @@ void VocalTrainerProcessor::applyProfileSettings()
     const float gainLin = juce::Decibels::decibelsToGain(std::clamp(p.inputGainDb, -24.0f, 24.0f));
     inputGainLinear.store(gainLin, std::memory_order_relaxed);
     guideVolume.store(std::clamp(p.guideVolume, 0.0f, 1.0f), std::memory_order_relaxed);
+    backingPlayer.setVolume(std::clamp(p.backingVolume, 0.0f, 1.2f));
     monitorDry.store(p.monitorDry, std::memory_order_relaxed);
     inputChannelMode.store(static_cast<int>(p.inputChannelMode), std::memory_order_relaxed);
     scheduler.setProfile(p);
 }
 
-void VocalTrainerProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/)
+void VocalTrainerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate.store(sampleRate, std::memory_order_relaxed);
     synth.prepare(sampleRate);
+    backingPlayer.prepare(sampleRate, samplesPerBlock);
+    takePlayer.prepare(sampleRate, samplesPerBlock);
+    dryBlockScratch.assign(static_cast<size_t>(std::max(1024, samplesPerBlock * 2)), 0.0f);
     analysisFifo.reset();
     previewFifo.reset();
 }
@@ -58,6 +62,8 @@ void VocalTrainerProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlo
 void VocalTrainerProcessor::releaseResources()
 {
     synth.reset();
+    backingPlayer.releaseResources();
+    takePlayer.releaseResources();
 }
 
 bool VocalTrainerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -203,10 +209,16 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             return s * gain;
         };
 
+        const bool isRec = takeRecorder.isRecording();
+        const int recLimit = std::min(numSamples, static_cast<int>(dryBlockScratch.size()));
+
         for (int i = 0; i < numSamples; ++i)
         {
             const float s = getDrySample(i);
             blockPeak = std::max(blockPeak, std::abs(s));
+
+            if (isRec && i < recLimit)
+                dryBlockScratch[static_cast<size_t>(i)] = s;
 
             if (i < size1)
                 analysisBuffer[static_cast<size_t>(start1 + i)] = s;
@@ -214,6 +226,9 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 analysisBuffer[static_cast<size_t>(start2 + (i - size1))] = s;
         }
         analysisFifo.finishedWrite(size1 + size2);
+
+        if (isRec && recLimit > 0)
+            takeRecorder.writeMonoSamples(dryBlockScratch.data(), recLimit);
     }
 
     // Smooth peak release for UI meter
@@ -278,6 +293,8 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         float* outL = buffer.getWritePointer(0);
         float* outR = (totalOut > 1) ? buffer.getWritePointer(1) : nullptr;
         synth.renderAndAdd(outL, outR, numSamples, guideVolume.load(std::memory_order_relaxed));
+        backingPlayer.renderAndAdd(outL, outR, numSamples);
+        takePlayer.renderAndAdd(outL, outR, numSamples);
     }
 }
 

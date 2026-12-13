@@ -17,6 +17,11 @@ A native Windows **C++20 + JUCE 8** vocal training application designed for sing
 - **Custom Exercise & Routine Builder:**
   - Create, duplicate, edit, and reorder custom exercises and warm-up routines (e.g., from singing lessons).
   - Saved locally as JSON in `%APPDATA%\VocalTrainer\library.json`.
+- **Song Practice Tab (Local Backing Tracks + YouTube Links):**
+  - Drag and drop local `WAV`/`MP3`/`FLAC`/`OGG`/`AIFF` files anywhere onto the app, or paste/drop a YouTube link (`youtube.com` / `youtu.be`) to extract and cache audio locally via `yt-dlp` + `ffmpeg`.
+  - Sing along while watching your live pitch trace on the piano roll, with **A/B phrase looping**, independent **Key Transpose (`-6` to `+6` semitones)** and **Speed (`0.70x` to `1.25x`)** via Signalsmith Stretch, plus optional **Scale Grid Highlighting**.
+- **Dry Vocal Recording, Take Comparison & Live Metrics:**
+  - Record dry 24-bit `.wav` takes from any tab with synchronized pitch-trace playback, **Ghost Overlay** take comparison on the piano roll, one-click **Open Folder** for dragging takes into Reaper, persistent **Lesson Notes**, and live **In-Tune % / Pitch Bias / Vibrato (Hz & ±cents)** metrics.
 - **Multi-Language Support (`en-US` & `pt-BR`):**
   - Automatically detects your OS language by default (`Auto`) with a live language switcher in the top bar for **English (US)** and **Português (Brasil)**.
 - **Audio Interface & Reaper-Ready Routing:**

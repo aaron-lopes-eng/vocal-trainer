@@ -22,6 +22,14 @@ PitchGraphComponent::PitchGraphComponent()
     followLiveBtn.onClick = [this] { resetToLiveView(); };
     addChildComponent(followLiveBtn);
 
+    resetMetricsBtn.setColour(juce::TextButton::buttonColourId, theme::bgElevated);
+    resetMetricsBtn.onClick = [this]
+    {
+        if (onResetMetricsClicked)
+            onResetMetricsClicked();
+    };
+    addAndMakeVisible(resetMetricsBtn);
+
     refreshLanguage();
     clampViewport();
     syncScrollBars();
@@ -36,7 +44,41 @@ PitchGraphComponent::~PitchGraphComponent()
 void PitchGraphComponent::refreshLanguage()
 {
     followLiveBtn.setButtonText(tr("graph.followLive"));
+    resetMetricsBtn.setButtonText(tr("metrics.reset"));
     repaint();
+}
+
+void PitchGraphComponent::setMetrics(const VocalMetricsSnapshot& metrics)
+{
+    latestMetrics = metrics;
+}
+
+void PitchGraphComponent::setSongModeStatus(bool active, const BackingTrackSnapshot& songSnap)
+{
+    songModeActive = active;
+    latestSongSnap = songSnap;
+}
+
+void PitchGraphComponent::setScaleHighlight(int rootPitchClass, bool isMinor)
+{
+    scaleRootPitchClass = rootPitchClass;
+    scaleIsMinor = isMinor;
+    repaint();
+}
+
+void PitchGraphComponent::setTakeOverlay(const std::vector<RecordedPitchPoint>& points, bool isGhost)
+{
+    if (isGhost)
+        ghostTakeTrace = points;
+    else
+        playbackTakeTrace = points;
+    repaint();
+}
+
+void PitchGraphComponent::updateTakePlaybackPosition(bool playing, double posSec)
+{
+    takePlaying = playing;
+    takePlaybackPosSec = posSec;
 }
 
 void PitchGraphComponent::setUserProfile(const UserProfile& profile)
@@ -198,6 +240,7 @@ void PitchGraphComponent::resized()
     hScroll.setBounds(kPianoWidth, h - kScrollBarSize, graphW, kScrollBarSize);
 
     followLiveBtn.setBounds(kPianoWidth + graphW - 128, graphH - 36, 116, 26);
+    resetMetricsBtn.setBounds(kPianoWidth + graphW - 64, 14, 52, 22);
     syncScrollBars();
 }
 
@@ -205,6 +248,16 @@ bool PitchGraphComponent::isBlackKey(int midi) noexcept
 {
     const int pc = ((midi % 12) + 12) % 12;
     return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+}
+
+bool PitchGraphComponent::isMidiInHighlightScale(int midi) const noexcept
+{
+    if (scaleRootPitchClass < 0)
+        return false;
+    const int deg = ((midi - scaleRootPitchClass) % 12 + 12) % 12;
+    if (scaleIsMinor)
+        return deg == 0 || deg == 2 || deg == 3 || deg == 5 || deg == 7 || deg == 8 || deg == 10;
+    return deg == 0 || deg == 2 || deg == 4 || deg == 5 || deg == 7 || deg == 9 || deg == 11;
 }
 
 juce::Colour PitchGraphComponent::colorForCentsError(double absCents, bool hasTarget) noexcept
@@ -252,8 +305,10 @@ void PitchGraphComponent::paint(juce::Graphics& g)
         g.reduceClipRegion(graphArea.toNearestInt());
         drawGridAndMarkers(g, graphArea);
         drawTargets(g, graphArea);
+        drawTakeOverlays(g, graphArea);
         drawPitchTrace(g, graphArea);
         drawExerciseBanner(g, graphArea);
+        drawMetricsPill(g, graphArea);
     }
 
     drawPianoStrip(g, pianoArea);
@@ -281,6 +336,11 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
         const bool inRange = (m >= userLow && m <= userHigh);
 
         juce::Colour rowCol = black ? juce::Colour(0xff0b0e15) : juce::Colour(0xff101522);
+        if (isMidiInHighlightScale(m))
+        {
+            const bool isTonic = (((m - scaleRootPitchClass) % 12 + 12) % 12) == 0;
+            rowCol = rowCol.interpolatedWith(isTonic ? theme::accentCyan : theme::pitchGood, isTonic ? 0.16f : 0.08f);
+        }
         if (!inRange)
             rowCol = rowCol.darker(0.32f);
 
@@ -447,6 +507,51 @@ void PitchGraphComponent::drawTargets(juce::Graphics& g, juce::Rectangle<float> 
     }
 }
 
+void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<float> graphArea) const
+{
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double rightRel = leftRel + visibleSeconds;
+
+    auto drawCurve = [&](const std::vector<RecordedPitchPoint>& pts, double anchorSec, juce::Colour col, float thickness)
+    {
+        if (pts.size() < 2)
+            return;
+
+        for (size_t i = 1; i < pts.size(); ++i)
+        {
+            const auto& p0 = pts[i - 1];
+            const auto& p1 = pts[i];
+            if (!p0.voiced || !p1.voiced)
+                continue;
+            if ((p1.timeSec - p0.timeSec) > 0.20 || std::abs(p1.midiNote - p0.midiNote) > 7.0)
+                continue;
+
+            const double rel0 = p0.timeSec - anchorSec;
+            const double rel1 = p1.timeSec - anchorSec;
+            if (rel1 < leftRel - 0.5 || rel0 > rightRel + 0.5)
+                continue;
+
+            const float x0 = relSecToX(rel0, graphArea);
+            const float x1 = relSecToX(rel1, graphArea);
+            const float y0 = midiToY(p0.midiNote, graphArea);
+            const float y1 = midiToY(p1.midiNote, graphArea);
+            g.setColour(col);
+            g.drawLine(x0, y0, x1, y1, thickness);
+        }
+    };
+
+    if (!ghostTakeTrace.empty())
+    {
+        const double anchor = takePlaying ? takePlaybackPosSec : (latestSongSnap.playing ? latestSongSnap.positionSeconds : ghostTakeTrace.back().timeSec);
+        drawCurve(ghostTakeTrace, anchor, theme::passaggioLine.withAlpha(0.55f), 2.2f);
+    }
+
+    if (takePlaying && !playbackTakeTrace.empty())
+    {
+        drawCurve(playbackTakeTrace, takePlaybackPosSec, theme::pitchWarn.withAlpha(0.92f), 2.6f);
+    }
+}
+
 void PitchGraphComponent::drawPitchTrace(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
     if (trace.size() < 2)
@@ -507,6 +612,44 @@ void PitchGraphComponent::drawPitchTrace(juce::Graphics& g, juce::Rectangle<floa
 
 void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
+    if (songModeActive)
+    {
+        const float bannerW = std::min(graphArea.getWidth() - 290.0f, 520.0f);
+        if (bannerW < 160.0f) return;
+
+        auto banner = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, bannerW, 44.0f);
+        g.setColour(theme::bgPanel.withAlpha(0.90f));
+        g.fillRoundedRectangle(banner, 8.0f);
+        g.setColour(latestSongSnap.playing ? theme::accentCyan.withAlpha(0.65f) : theme::borderSubtle);
+        g.drawRoundedRectangle(banner, 8.0f, 1.2f);
+
+        auto inner = banner.toNearestInt().reduced(10, 4);
+        if (!latestSongSnap.loaded)
+        {
+            g.setColour(theme::textSecondary);
+            g.setFont(theme::makeFont(12.0f));
+            g.drawText(tr("song.noSongLoaded"), inner, juce::Justification::centredLeft, true);
+            return;
+        }
+
+        g.setColour(theme::textPrimary);
+        g.setFont(theme::makeFont(13.0f, true));
+        g.drawText(latestSongSnap.title, inner.removeFromTop(18), juce::Justification::centredLeft, true);
+
+        juce::String sub = formatDuration(latestSongSnap.positionSeconds) + " / " + formatDuration(latestSongSnap.durationSeconds);
+        if (latestSongSnap.loopEnabled)
+            sub += u8("  ·  Loop A-B");
+        if (std::abs(latestSongSnap.transposeSemitones) >= 0.5f)
+            sub += u8("  ·  ") + juce::String(latestSongSnap.transposeSemitones > 0 ? "+" : "") + juce::String(static_cast<int>(latestSongSnap.transposeSemitones)) + " st";
+        if (std::abs(latestSongSnap.speedRatio - 1.0) >= 0.02)
+            sub += u8("  ·  ") + juce::String(latestSongSnap.speedRatio, 2) + "x";
+
+        g.setColour(theme::accentCyan);
+        g.setFont(theme::makeFont(11.0f));
+        g.drawText(sub, inner, juce::Justification::centredLeft, true);
+        return;
+    }
+
     if (latestSched.mode == PracticeMode::FreeSing)
     {
         auto pill = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f,
@@ -564,6 +707,37 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
                                      ? tr("graph.completed")
                                      : latestSched.techniqueTip;
     g.drawText(subText, inner, juce::Justification::centredLeft, true);
+}
+
+void PitchGraphComponent::drawMetricsPill(juce::Graphics& g, juce::Rectangle<float> graphArea) const
+{
+    const float pillW = latestMetrics.vibratoActive ? 290.0f : 206.0f;
+    auto pill = juce::Rectangle<float>(graphArea.getRight() - pillW - 68.0f, graphArea.getY() + 12.0f, pillW, 26.0f);
+    if (pill.getX() < graphArea.getX() + 12.0f)
+        return;
+
+    g.setColour(theme::bgPanel.withAlpha(0.88f));
+    g.fillRoundedRectangle(pill, 6.0f);
+    g.setColour(theme::borderSubtle);
+    g.drawRoundedRectangle(pill, 6.0f, 1.0f);
+
+    const juce::String inTuneStr = tr("metrics.inTune") + ": "
+                                   + (latestMetrics.voicedFrames > 0 ? (juce::String(static_cast<int>(std::round(latestMetrics.inTunePercent))) + "%") : "--");
+    const juce::String biasStr = tr("metrics.bias") + ": "
+                                 + (latestMetrics.voicedFrames > 0
+                                        ? ((latestMetrics.avgBiasCents >= 0.0 ? "+" : "") + juce::String(static_cast<int>(std::round(latestMetrics.avgBiasCents))) + " ct")
+                                        : "--");
+    juce::String line = inTuneStr + u8("  ·  ") + biasStr;
+    if (latestMetrics.vibratoActive)
+    {
+        line += u8("  ·  ") + tr("metrics.vib") + ": "
+                + juce::String(latestMetrics.vibratoRateHz, 1) + "Hz "
+                + u8("±") + juce::String(static_cast<int>(std::round(latestMetrics.vibratoExtentCents))) + "c";
+    }
+
+    g.setColour(latestMetrics.vibratoActive ? theme::accentCyan : theme::textPrimary);
+    g.setFont(theme::makeFont(10.8f, true));
+    g.drawText(line, pill.toNearestInt().reduced(8, 0), juce::Justification::centred, true);
 }
 
 void PitchGraphComponent::drawPianoStrip(juce::Graphics& g, juce::Rectangle<float> pianoArea) const

@@ -11,6 +11,7 @@ ControlDeck::ControlDeck(bool isStandaloneApp)
     // --- Row 1: Transport ---
     playPauseButton.onClick = [this] { if (onPlayPause) onPlayPause(); };
     stopButton.onClick      = [this] { if (onStop) onStop(); };
+    recordButton.onClick    = [this] { if (onToggleRecord) onToggleRecord(); };
     repeatKeyButton.onClick = [this] { if (onRepeatKey) onRepeatKey(); };
     keyDownButton.onClick   = [this] { if (onStepKey) onStepKey(-1); };
     keyUpButton.onClick     = [this] { if (onStepKey) onStepKey(+1); };
@@ -20,6 +21,7 @@ ControlDeck::ControlDeck(bool isStandaloneApp)
 
     addAndMakeVisible(playPauseButton);
     addAndMakeVisible(stopButton);
+    addAndMakeVisible(recordButton);
     addAndMakeVisible(repeatKeyButton);
     addAndMakeVisible(keyDownButton);
     addAndMakeVisible(keyUpButton);
@@ -176,6 +178,7 @@ void ControlDeck::refreshLanguage()
     updatingProgrammatically = true;
 
     stopButton.setButtonText(tr("ctrl.stop"));
+    recordButton.setButtonText(tr("ctrl.rec"));
     repeatKeyButton.setButtonText(tr("ctrl.repeatKey"));
     keyDownButton.setButtonText(tr("ctrl.keyDown"));
     keyUpButton.setButtonText(tr("ctrl.keyUp"));
@@ -256,7 +259,9 @@ void ControlDeck::syncFromProfile(const UserProfile& profile)
     updatingProgrammatically = false;
 }
 
-void ControlDeck::updateTransportState(const SchedulerSnapshot& snap)
+void ControlDeck::updateTransportState(const SchedulerSnapshot& snap,
+                                       bool isRecording,
+                                       double recordingSeconds)
 {
     const bool hasQueue = (snap.mode != PracticeMode::FreeSing && snap.totalExercises > 0);
     playPauseButton.setEnabled(hasQueue);
@@ -270,6 +275,11 @@ void ControlDeck::updateTransportState(const SchedulerSnapshot& snap)
 
     playPauseButton.setButtonText(snap.playing ? tr("ctrl.pause") : tr("ctrl.play"));
     playPauseButton.setToggleState(snap.playing, juce::dontSendNotification);
+
+    recordButton.setToggleState(isRecording, juce::dontSendNotification);
+    recordButton.setColour(juce::TextButton::buttonColourId, isRecording ? theme::pitchOff : theme::bgElevated);
+    recordButton.setColour(juce::TextButton::buttonOnColourId, theme::pitchOff);
+    recordButton.setButtonText(isRecording ? (tr("ctrl.stopRec") + " " + formatDuration(recordingSeconds)) : tr("ctrl.rec"));
 
     if (hasQueue && !bpmSlider.isMouseButtonDown())
     {
@@ -304,21 +314,23 @@ void ControlDeck::resized()
     auto row2 = area.removeFromTop(28);
 
     // Row 1 layout
-    playPauseButton.setBounds(row1.removeFromLeft(116));
+    playPauseButton.setBounds(row1.removeFromLeft(112));
+    row1.removeFromLeft(5);
+    stopButton.setBounds(row1.removeFromLeft(54));
+    row1.removeFromLeft(5);
+    recordButton.setBounds(row1.removeFromLeft(96));
     row1.removeFromLeft(6);
-    stopButton.setBounds(row1.removeFromLeft(58));
-    row1.removeFromLeft(8);
-    repeatKeyButton.setBounds(row1.removeFromLeft(112));
+    repeatKeyButton.setBounds(row1.removeFromLeft(108));
+    row1.removeFromLeft(5);
+    keyDownButton.setBounds(row1.removeFromLeft(52));
+    row1.removeFromLeft(4);
+    keyUpButton.setBounds(row1.removeFromLeft(52));
     row1.removeFromLeft(6);
-    keyDownButton.setBounds(row1.removeFromLeft(56));
+    prevExButton.setBounds(row1.removeFromLeft(46));
     row1.removeFromLeft(4);
-    keyUpButton.setBounds(row1.removeFromLeft(56));
-    row1.removeFromLeft(8);
-    prevExButton.setBounds(row1.removeFromLeft(50));
-    row1.removeFromLeft(4);
-    nextExButton.setBounds(row1.removeFromLeft(50));
-    row1.removeFromLeft(8);
-    loopToggle.setBounds(row1.removeFromLeft(62));
+    nextExButton.setBounds(row1.removeFromLeft(46));
+    row1.removeFromLeft(6);
+    loopToggle.setBounds(row1.removeFromLeft(58));
 
     progressTimeLabel.setBounds(row1.removeFromRight(124));
     row1.removeFromRight(8);

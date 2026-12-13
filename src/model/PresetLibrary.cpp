@@ -395,6 +395,28 @@ bool PresetLibrary::loadFromFile(const juce::File& file)
         }
     }
 
+    if (auto* sArr = root->getProperty("songs").getArray())
+    {
+        songs.clear();
+        for (const auto& item : *sArr)
+        {
+            auto s = songItemFromVar(item);
+            if (s.id.isNotEmpty() && s.filePath.isNotEmpty())
+                songs.push_back(std::move(s));
+        }
+    }
+
+    if (auto* tArr = root->getProperty("takes").getArray())
+    {
+        takes.clear();
+        for (const auto& item : *tArr)
+        {
+            auto t = takeItemFromVar(item);
+            if (t.id.isNotEmpty() && t.wavFilePath.isNotEmpty())
+                takes.push_back(std::move(t));
+        }
+    }
+
     ensureBuiltInsPresent();
     refreshBuiltInLocalization();
     return true;
@@ -407,7 +429,7 @@ bool PresetLibrary::saveToFile(const juce::File& file) const
         parent.createDirectory();
 
     auto* root = new juce::DynamicObject();
-    root->setProperty("version", 1);
+    root->setProperty("version", 2);
     root->setProperty("profile", profileToVar(profile));
 
     juce::Array<juce::var> exArr;
@@ -419,6 +441,16 @@ bool PresetLibrary::saveToFile(const juce::File& file) const
     for (const auto& r : routines)
         rArr.add(routineToVar(r));
     root->setProperty("routines", rArr);
+
+    juce::Array<juce::var> sArr;
+    for (const auto& s : songs)
+        sArr.add(songItemToVar(s));
+    root->setProperty("songs", sArr);
+
+    juce::Array<juce::var> tArr;
+    for (const auto& t : takes)
+        tArr.add(takeItemToVar(t));
+    root->setProperty("takes", tArr);
 
     const auto json = juce::JSON::toString(juce::var(root), true);
     return file.replaceWithText(json);
@@ -447,6 +479,22 @@ const Routine* PresetLibrary::findRoutine(const juce::String& id) const noexcept
     for (const auto& r : routines)
         if (r.id == id)
             return &r;
+    return nullptr;
+}
+
+const SongItem* PresetLibrary::findSong(const juce::String& id) const noexcept
+{
+    for (const auto& s : songs)
+        if (s.id == id)
+            return &s;
+    return nullptr;
+}
+
+const TakeItem* PresetLibrary::findTake(const juce::String& id) const noexcept
+{
+    for (const auto& t : takes)
+        if (t.id == id)
+            return &t;
     return nullptr;
 }
 
@@ -501,6 +549,44 @@ bool PresetLibrary::deleteRoutine(const juce::String& id)
         return false;
 
     routines.erase(it);
+    return true;
+}
+
+void PresetLibrary::upsertSong(const SongItem& song)
+{
+    for (auto& existing : songs)
+    {
+        if (existing.id == song.id || (song.filePath.isNotEmpty() && existing.filePath == song.filePath))
+        {
+            existing = song;
+            return;
+        }
+    }
+    songs.insert(songs.begin(), song);
+}
+
+bool PresetLibrary::deleteSong(const juce::String& id)
+{
+    auto it = std::find_if(songs.begin(), songs.end(),
+                           [&](const SongItem& s) { return s.id == id; });
+    if (it == songs.end())
+        return false;
+    songs.erase(it);
+    return true;
+}
+
+void PresetLibrary::addTake(const TakeItem& take)
+{
+    takes.insert(takes.begin(), take);
+}
+
+bool PresetLibrary::deleteTake(const juce::String& id)
+{
+    auto it = std::find_if(takes.begin(), takes.end(),
+                           [&](const TakeItem& t) { return t.id == id; });
+    if (it == takes.end())
+        return false;
+    takes.erase(it);
     return true;
 }
 

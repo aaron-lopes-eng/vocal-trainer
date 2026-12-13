@@ -3,10 +3,14 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../audio/PitchDetector.h"
 #include "../audio/ExerciseScheduler.h"
+#include "../audio/BackingTrackPlayer.h"
+#include "../audio/TakeRecorder.h"
+#include "../audio/VocalMetrics.h"
 #include "../model/VocalModels.h"
 #include <deque>
 #include <functional>
 #include <utility>
+#include <vector>
 
 namespace vt
 {
@@ -20,6 +24,11 @@ public:
 
     void setUserProfile(const UserProfile& profile);
     void pushFrame(double nowSec, const PitchResult& pitch, const SchedulerSnapshot& sched);
+    void setMetrics(const VocalMetricsSnapshot& metrics);
+    void setSongModeStatus(bool active, const BackingTrackSnapshot& songSnap);
+    void setScaleHighlight(int rootPitchClass, bool isMinor);
+    void setTakeOverlay(const std::vector<RecordedPitchPoint>& points, bool isGhost);
+    void updateTakePlaybackPosition(bool playing, double posSec);
     void clearTrace();
     void refreshLanguage();
     void resetToLiveView();
@@ -28,6 +37,7 @@ public:
     std::pair<double, double> getRequiredSnapshotWindow() const noexcept;
 
     std::function<void(int midiNote, bool isNoteOn)> onPianoKeyTriggered;
+    std::function<void()> onResetMetricsClicked;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -59,6 +69,17 @@ private:
     UserProfile userProfile;
     SchedulerSnapshot latestSched;
     PitchResult latestPitch;
+    VocalMetricsSnapshot latestMetrics;
+    BackingTrackSnapshot latestSongSnap;
+    bool songModeActive = false;
+    int scaleRootPitchClass = -1;
+    bool scaleIsMinor = false;
+
+    std::vector<RecordedPitchPoint> playbackTakeTrace;
+    std::vector<RecordedPitchPoint> ghostTakeTrace;
+    bool takePlaying = false;
+    double takePlaybackPosSec = 0.0;
+
     double latestNowSec = 0.0;
 
     std::deque<TracePoint> trace;
@@ -79,10 +100,11 @@ private:
     // Interactive piano preview tracking
     int pressedPianoMidi = -1;
 
-    // Scrollbars & live-return pill
+    // Scrollbars & floating overlay buttons
     juce::ScrollBar vScroll { true };
     juce::ScrollBar hScroll { false };
     juce::TextButton followLiveBtn;
+    juce::TextButton resetMetricsBtn;
     bool updatingScrollBars = false;
 
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
@@ -97,13 +119,16 @@ private:
     float relSecToX(double relSec, juce::Rectangle<float> graphArea) const noexcept;
 
     static bool isBlackKey(int midi) noexcept;
+    bool isMidiInHighlightScale(int midi) const noexcept;
     static juce::Colour colorForCentsError(double absCents, bool hasTarget) noexcept;
 
     void drawPianoStrip(juce::Graphics& g, juce::Rectangle<float> pianoArea) const;
     void drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
     void drawTargets(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
+    void drawTakeOverlays(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
     void drawPitchTrace(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
     void drawExerciseBanner(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
+    void drawMetricsPill(juce::Graphics& g, juce::Rectangle<float> graphArea) const;
 };
 
 } // namespace vt

@@ -350,10 +350,12 @@ juce::var profileToVar(const UserProfile& p)
     obj->setProperty("noiseGateDb", p.noiseGateDb);
     obj->setProperty("inputGainDb", p.inputGainDb);
     obj->setProperty("guideVolume", p.guideVolume);
+    obj->setProperty("backingVolume", p.backingVolume);
     obj->setProperty("monitorDry", p.monitorDry);
     obj->setProperty("inputChannelMode", static_cast<int>(p.inputChannelMode));
     obj->setProperty("language", Localization::languageToCode(p.language));
     obj->setProperty("lastSelectedRoutineId", p.lastSelectedRoutineId);
+    obj->setProperty("lessonNotes", p.lessonNotes);
     return juce::var(obj);
 }
 
@@ -370,6 +372,7 @@ UserProfile profileFromVar(const juce::var& v)
         if (obj->hasProperty("noiseGateDb")) p.noiseGateDb = static_cast<float>(obj->getProperty("noiseGateDb"));
         if (obj->hasProperty("inputGainDb")) p.inputGainDb = static_cast<float>(obj->getProperty("inputGainDb"));
         if (obj->hasProperty("guideVolume")) p.guideVolume = static_cast<float>(obj->getProperty("guideVolume"));
+        if (obj->hasProperty("backingVolume")) p.backingVolume = static_cast<float>(obj->getProperty("backingVolume"));
         if (obj->hasProperty("monitorDry")) p.monitorDry = static_cast<bool>(obj->getProperty("monitorDry"));
         if (obj->hasProperty("inputChannelMode"))
             p.inputChannelMode = static_cast<InputChannelMode>(static_cast<int>(obj->getProperty("inputChannelMode")));
@@ -377,8 +380,75 @@ UserProfile profileFromVar(const juce::var& v)
             p.language = Localization::languageFromCode(obj->getProperty("language").toString());
         if (obj->hasProperty("lastSelectedRoutineId"))
             p.lastSelectedRoutineId = obj->getProperty("lastSelectedRoutineId").toString();
+        if (obj->hasProperty("lessonNotes"))
+            p.lessonNotes = obj->getProperty("lessonNotes").toString();
     }
     return p;
+}
+
+juce::var songItemToVar(const SongItem& s)
+{
+    auto* obj = new juce::DynamicObject();
+    obj->setProperty("id", s.id);
+    obj->setProperty("title", s.title);
+    obj->setProperty("filePath", s.filePath);
+    obj->setProperty("sourceUrl", s.sourceUrl);
+    obj->setProperty("notes", s.notes);
+    obj->setProperty("preferredTranspose", s.preferredTranspose);
+    obj->setProperty("preferredSpeed", s.preferredSpeed);
+    obj->setProperty("scaleRootPitchClass", s.scaleRootPitchClass);
+    obj->setProperty("scaleIsMinor", s.scaleIsMinor);
+    return juce::var(obj);
+}
+
+SongItem songItemFromVar(const juce::var& v)
+{
+    SongItem s;
+    if (auto* obj = v.getDynamicObject())
+    {
+        s.id = obj->getProperty("id").toString();
+        s.title = obj->getProperty("title").toString();
+        s.filePath = obj->getProperty("filePath").toString();
+        s.sourceUrl = obj->getProperty("sourceUrl").toString();
+        s.notes = obj->getProperty("notes").toString();
+        s.preferredTranspose = static_cast<float>(obj->getProperty("preferredTranspose"));
+        s.preferredSpeed = obj->hasProperty("preferredSpeed") ? static_cast<double>(obj->getProperty("preferredSpeed")) : 1.0;
+        if (s.preferredSpeed < 0.5) s.preferredSpeed = 1.0;
+        s.scaleRootPitchClass = obj->hasProperty("scaleRootPitchClass") ? static_cast<int>(obj->getProperty("scaleRootPitchClass")) : -1;
+        s.scaleIsMinor = static_cast<bool>(obj->getProperty("scaleIsMinor"));
+    }
+    return s;
+}
+
+juce::var takeItemToVar(const TakeItem& t)
+{
+    auto* obj = new juce::DynamicObject();
+    obj->setProperty("id", t.id);
+    obj->setProperty("name", t.name);
+    obj->setProperty("contextLabel", t.contextLabel);
+    obj->setProperty("wavFilePath", t.wavFilePath);
+    obj->setProperty("durationSeconds", t.durationSeconds);
+    obj->setProperty("inTunePercent", t.inTunePercent);
+    obj->setProperty("avgBiasCents", t.avgBiasCents);
+    obj->setProperty("createdIso", t.createdIso);
+    return juce::var(obj);
+}
+
+TakeItem takeItemFromVar(const juce::var& v)
+{
+    TakeItem t;
+    if (auto* obj = v.getDynamicObject())
+    {
+        t.id = obj->getProperty("id").toString();
+        t.name = obj->getProperty("name").toString();
+        t.contextLabel = obj->getProperty("contextLabel").toString();
+        t.wavFilePath = obj->getProperty("wavFilePath").toString();
+        t.durationSeconds = static_cast<double>(obj->getProperty("durationSeconds"));
+        t.inTunePercent = static_cast<double>(obj->getProperty("inTunePercent"));
+        t.avgBiasCents = static_cast<double>(obj->getProperty("avgBiasCents"));
+        t.createdIso = obj->getProperty("createdIso").toString();
+    }
+    return t;
 }
 
 } // namespace vt

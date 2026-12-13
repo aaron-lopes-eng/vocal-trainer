@@ -4,6 +4,8 @@
 #include "../model/PresetLibrary.h"
 #include "ExerciseScheduler.h"
 #include "PianoGuideSynth.h"
+#include "BackingTrackPlayer.h"
+#include "TakeRecorder.h"
 #include <atomic>
 #include <array>
 #include <vector>
@@ -45,9 +47,18 @@ public:
     const PresetLibrary& getLibrary() const noexcept { return library; }
     void applyProfileSettings();
 
-    // Scheduler access
+    // Scheduler, backing track, and take recording/playback access
     ExerciseScheduler& getScheduler() noexcept { return scheduler; }
     const ExerciseScheduler& getScheduler() const noexcept { return scheduler; }
+
+    BackingTrackPlayer& getBackingPlayer() noexcept { return backingPlayer; }
+    const BackingTrackPlayer& getBackingPlayer() const noexcept { return backingPlayer; }
+
+    BackingTrackPlayer& getTakePlayer() noexcept { return takePlayer; }
+    const BackingTrackPlayer& getTakePlayer() const noexcept { return takePlayer; }
+
+    TakeRecorder& getTakeRecorder() noexcept { return takeRecorder; }
+    const TakeRecorder& getTakeRecorder() const noexcept { return takeRecorder; }
 
     void stopPlayback();
     void repeatCurrentKey();
@@ -75,6 +86,10 @@ private:
     PresetLibrary library;
     ExerciseScheduler scheduler;
     PianoGuideSynth synth;
+    BackingTrackPlayer backingPlayer;
+    BackingTrackPlayer takePlayer;
+    TakeRecorder takeRecorder;
+    std::vector<float> dryBlockScratch;
 
     // Lock-free FIFO for dry mono audio -> PitchDetector
     static constexpr int kAnalysisFifoSize = 16384;

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VocalTrainer VERSION 0.1.0 LANGUAGES C CXX)
+project(VocalTrainer VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,12 +19,29 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+FetchContent_Declare(
+    signalsmith_linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/signalsmith-include/signalsmith-linear"
+)
+FetchContent_MakeAvailable(signalsmith_linear)
+
+FetchContent_Declare(
+    signalsmith_stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG 1.4.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(signalsmith_stretch)
+
 set(VOCAL_TRAINER_FORMATS Standalone)
 if(VOCAL_TRAINER_BUILD_VST3)
     list(APPEND VOCAL_TRAINER_FORMATS VST3)
 endif()
 
-# Core DSP, scheduling, and data models (shared between app/plugin and unit tests)
+# Core DSP, scheduling, backing track playback, recording, metrics, and data models
 add_library(VocalTrainerCore STATIC
     src/model/Localization.h
     src/model/Localization.cpp
@@ -38,16 +55,27 @@ add_library(VocalTrainerCore STATIC
     src/audio/PianoGuideSynth.cpp
     src/audio/ExerciseScheduler.h
     src/audio/ExerciseScheduler.cpp
+    src/audio/BackingTrackPlayer.h
+    src/audio/BackingTrackPlayer.cpp
+    src/audio/YouTubeAudioImporter.h
+    src/audio/YouTubeAudioImporter.cpp
+    src/audio/TakeRecorder.h
+    src/audio/TakeRecorder.cpp
+    src/audio/VocalMetrics.h
+    src/audio/VocalMetrics.cpp
 )
 
 target_include_directories(VocalTrainerCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${signalsmith_stretch_SOURCE_DIR}
+    ${CMAKE_BINARY_DIR}/_deps/signalsmith-include
 )
 
 target_link_libraries(VocalTrainerCore PUBLIC
     juce::juce_core
     juce::juce_data_structures
     juce::juce_audio_basics
+    juce::juce_audio_formats
     juce::juce_dsp
 )
 
@@ -55,6 +83,10 @@ target_compile_definitions(VocalTrainerCore PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_FLAC=1
+    JUCE_USE_OGGVORBIS=1
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=1
 )
 
 if(MSVC)
@@ -86,6 +118,10 @@ target_sources(VocalTrainer PRIVATE
     src/ui/PitchGraphComponent.cpp
     src/ui/RoutineSidebar.h
     src/ui/RoutineSidebar.cpp
+    src/ui/SongPracticePanel.h
+    src/ui/SongPracticePanel.cpp
+    src/ui/TakesPanel.h
+    src/ui/TakesPanel.cpp
     src/ui/ControlDeck.h
     src/ui/ControlDeck.cpp
     src/ui/ExerciseEditorComponent.h
