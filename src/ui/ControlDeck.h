@@ -9,16 +9,35 @@
 namespace vt
 {
 
+// Surgical patch containing ONLY fields owned by ControlDeck
+// (prevents clobbering language, lessonNotes, or unrelated profile fields).
+struct ControlDeckPatch
+{
+    juce::String voiceTypeName;
+    int lowMidiNote = 45;
+    int highMidiNote = 69;
+    int passaggio1Midi = 59;
+    int passaggio2Midi = 64;
+    float guideVolume = 0.65f;
+    float backingVolume = 0.75f;
+    float noiseGateDb = -46.0f;
+    InputChannelMode inputChannelMode = InputChannelMode::StereoSum;
+    bool monitorDry = false;
+};
+
+void applyControlDeckPatch(UserProfile& target, const ControlDeckPatch& patch);
+
 class ControlDeck final : public juce::Component
 {
 public:
     explicit ControlDeck(bool isStandaloneApp);
 
+    void setStudioMode(bool isStudio);
+    int getPreferredHeight() const noexcept { return studioMode ? 46 : 82; }
+
     void syncFromProfile(const UserProfile& profile);
     void refreshLanguage();
     void updateTransportState(const SchedulerSnapshot& snap,
-                              bool studioModeActive,
-                              const BackingTrackSnapshot& songSnap,
                               bool isRecording,
                               double recordingSeconds);
 
@@ -30,17 +49,18 @@ public:
     std::function<void(int delta)> onStepExercise;
     std::function<void(double bpm)> onBpmChanged;
     std::function<void(bool loop)> onLoopToggled;
-    std::function<void(const UserProfile& updated)> onProfileChanged;
+    std::function<void(const ControlDeckPatch& patch)> onSettingsChanged;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
     bool standaloneMode = true;
-    UserProfile currentProfile;
+    bool studioMode = false;
+    ControlDeckPatch currentPatch;
     bool updatingProgrammatically = false;
 
-    // Row 1: Transport
+    // Row 1: Exercise Transport (hidden in Studio mode — SongTransportBar owns transport there)
     juce::TextButton playPauseButton { "Play (Space)" };
     juce::TextButton stopButton { "Stop" };
     juce::TextButton recordButton { "Rec" };
@@ -55,7 +75,7 @@ private:
     juce::Slider bpmSlider;
     juce::Label progressTimeLabel;
 
-    // Row 2: Voice Range & Audio Settings
+    // Row 2: Voice Range & Audio Controls (always visible; swaps Piano Vol <-> Track Vol)
     juce::Label voiceLabel { {}, "Voice" };
     juce::ComboBox voicePresetBox;
 
@@ -67,8 +87,8 @@ private:
     juce::ComboBox p1Box;
     juce::ComboBox p2Box;
 
-    juce::Label pianoVolLabel { {}, "Piano" };
-    juce::Slider pianoVolSlider;
+    juce::Label volLabel { {}, "Piano" };
+    juce::Slider volSlider;
 
     juce::Label gateLabel { {}, "Gate" };
     juce::Slider gateSlider;
@@ -77,7 +97,8 @@ private:
     juce::ToggleButton monitorToggle { "Monitor" };
 
     void populateNoteBox(juce::ComboBox& box, int minMidi, int maxMidi);
-    void emitProfileChange();
+    void emitSettingsChange();
+    void updateVolumeSliderBinding();
 };
 
 } // namespace vt

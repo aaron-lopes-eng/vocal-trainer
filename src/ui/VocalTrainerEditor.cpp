@@ -45,16 +45,22 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
         processor.triggerPreviewNote(midiNote, isNoteOn);
     };
     pitchGraph->onResetMetricsClicked = [this] { vocalMetrics.resetSession(); };
+    pitchGraph->onClearRollClicked = [this]
+    {
+        stopTakePlayback();
+        vocalMetrics.resetSession();
+    };
 
     // Wire RoutineSidebar (always clears piano roll cleanly when switching tabs!)
     sidebar->onRoutineSelected = [this](const juce::String& routineId)
     {
         studioModeActive = false;
+        controlDeck->setStudioMode(false);
         stopTakePlayback();
         processor.getBackingPlayer().pause();
         processor.stopPlayback();
         pitchGraph->setScaleHighlight(-1, false);
-        pitchGraph->setTakeOverlay({}, false);
+        pitchGraph->clearPinnedTake();
         if (const auto* r = processor.getLibrary().findRoutine(routineId))
         {
             processor.getLibrary().getProfile().lastSelectedRoutineId = routineId;
@@ -82,11 +88,12 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     sidebar->onExerciseSelected = [this](const juce::String& exerciseId)
     {
         studioModeActive = false;
+        controlDeck->setStudioMode(false);
         stopTakePlayback();
         processor.getBackingPlayer().pause();
         processor.stopPlayback();
         pitchGraph->setScaleHighlight(-1, false);
-        pitchGraph->setTakeOverlay({}, false);
+        pitchGraph->clearPinnedTake();
         if (const auto* ex = processor.getLibrary().findExercise(exerciseId))
         {
             processor.getScheduler().loadSingleExercise(*ex);
@@ -99,6 +106,7 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     sidebar->onStudioModeSelected = [this]
     {
         studioModeActive = true;
+        controlDeck->setStudioMode(true);
         processor.stopPlayback();
         processor.getScheduler().loadFreeSing();
         vocalMetrics.resetSession();
@@ -121,6 +129,7 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     studio.onSongLoadedAndActivated = [this]
     {
         studioModeActive = true;
+        controlDeck->setStudioMode(true);
         stopTakePlayback();
         processor.stopPlayback();
         processor.getScheduler().loadFreeSing();
@@ -131,6 +140,11 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     studio.onTakePitchOverlayChanged = [this](const std::vector<RecordedPitchPoint>& pts, bool isGhost)
     {
         pitchGraph->setTakeOverlay(pts, isGhost);
+    };
+    studio.onTakeSelectedForPreview = [this](const TakeItem& take)
+    {
+        auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(juce::File(take.wavFilePath)));
+        pitchGraph->setPinnedTake(take.name, pts);
     };
     studio.onPlayTakeRequested = [this](const TakeItem& take, bool withBacking)
     {
@@ -209,13 +223,13 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     controlDeck->onBpmChanged   = [this](double bpm) { processor.getScheduler().setBpm(bpm); };
     controlDeck->onLoopToggled  = [this](bool loop) { processor.getScheduler().setLoopSingleExercise(loop); };
 
-    controlDeck->onProfileChanged = [this](const UserProfile& updated)
+    controlDeck->onSettingsChanged = [this](const ControlDeckPatch& patch)
     {
-        processor.getLibrary().setProfile(updated);
+        applyControlDeckPatch(processor.getLibrary().getProfile(), patch);
         processor.applyProfileSettings();
         processor.getLibrary().saveDefault();
-        pitchDetector.setNoiseGateDb(updated.noiseGateDb);
-        pitchGraph->setUserProfile(updated);
+        pitchDetector.setNoiseGateDb(patch.noiseGateDb);
+        pitchGraph->setUserProfile(processor.getLibrary().getProfile());
         sidebar->refreshFromLibrary();
     };
 
@@ -320,6 +334,10 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
             processor.getLibrary().addTake(item);
             processor.getLibrary().saveDefault();
             sidebar->getStudioPanel().refreshTakesList();
+
+            // Pin the recorded take's pitch trace onto the piano roll until user hits Clear Roll!
+            auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(juce::File(item.wavFilePath)));
+            pitchGraph->setPinnedTake(item.name, pts);
         }
         recordingWithBacking = false;
         recBackingFilePath.clear();
@@ -327,6 +345,8 @@ void VocalTrainerEditor::toggleTakeRecording(bool withBackingTrack)
     else
     {
         stopTakePlayback();
+        pitchGraph->clearPinnedTake();
+        pitchGraph->clearTrace();
         juce::String context = "Free Sing";
         recordingWithBacking = false;
         recBackingFilePath.clear();
@@ -375,7 +395,8 @@ void VocalTrainerEditor::playTake(const TakeItem& take, bool withBacking)
         return;
 
     auto pts = TakeRecorder::loadPitchTrace(TakeRecorder::getPitchFileForWav(wav));
-    pitchGraph->setTakeOverlay(pts, false);
+    pitchGraph->setPinnedTake(take.name, pts);
+    vocalMetrics.resetSession();
 
     if (withBacking && take.backingFilePath.isNotEmpty())
     {
@@ -486,8 +507,9 @@ void VocalTrainerEditor::timerCallback()
                           processor.getInputPeakLevel(),
                           processor.getLibrary().getProfile().noiseGateDb,
                           sched,
-                          studioModeActive && songSnap.loaded);
-    controlDeck->updateTransportState(sched, studioModeActive, songSnap, isRec, recSec);
+                          studioModeActive && songSnap.loaded,
+                          takeSnap.playing);
+    controlDeck->updateTransportState(sched, isRec, recSec);
     sidebar->updateActiveState(sched, songSnap, takeSnap);
 
     if (studioModeActive && !editorOverlayOpen)
@@ -614,7 +636,7 @@ void VocalTrainerEditor::resized()
 {
     auto area = getLocalBounds();
     topBar->setBounds(area.removeFromTop(64));
-    controlDeck->setBounds(area.removeFromBottom(82));
+    controlDeck->setBounds(area.removeFromBottom(controlDeck->getPreferredHeight()));
 
     if (editorOverlayOpen)
     {

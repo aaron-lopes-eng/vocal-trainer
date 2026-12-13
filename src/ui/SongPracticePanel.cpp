@@ -60,6 +60,9 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib,
         addAndMakeVisible(l);
     };
 
+    styleLbl(trackControlsHeader);
+    trackControlsHeader.setFont(theme::makeFont(9.8f, true));
+
     styleLbl(transposeLbl);
     transposeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     transposeSlider.setRange(-6.0, 6.0, 1.0);
@@ -87,21 +90,6 @@ SongPracticePanel::SongPracticePanel(PresetLibrary& lib,
         persistActiveSongSettings();
     };
     addAndMakeVisible(speedSlider);
-
-    styleLbl(volLbl);
-    volSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    volSlider.setRange(0.0, 1.0, 0.01);
-    volSlider.setValue(library.getProfile().backingVolume, juce::dontSendNotification);
-    volSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    volSlider.onValueChange = [this]
-    {
-        if (updatingControls) return;
-        const float v = static_cast<float>(volSlider.getValue());
-        backingPlayer.setVolume(v);
-        library.getProfile().backingVolume = v;
-        library.saveDefault();
-    };
-    addAndMakeVisible(volSlider);
 
     styleLbl(scaleLbl);
     scaleBox.onChange = [this]
@@ -319,9 +307,9 @@ void SongPracticePanel::refreshLanguage()
     openFileBtn.setButtonText(tr("song.openFile"));
     ytUrlEdit.setTextToShowWhenEmpty(tr("song.ytPlaceholder"), theme::textMuted);
     ytImportBtn.setButtonText(tr("song.ytImport"));
+    trackControlsHeader.setText(tr("studio.trackControls"), juce::dontSendNotification);
     transposeLbl.setText(tr("song.transpose"), juce::dontSendNotification);
     speedLbl.setText(tr("song.speed"), juce::dontSendNotification);
-    volLbl.setText(tr("song.volume"), juce::dontSendNotification);
     scaleLbl.setText(tr("song.scaleKey"), juce::dontSendNotification);
 
     subSongsBtn.setButtonText(tr("tab.songs"));
@@ -568,6 +556,14 @@ void SongPracticePanel::textDropped(const juce::String& text, int, int)
 
 void SongPracticePanel::paint(juce::Graphics& g)
 {
+    if (!trackControlsCardRect.isEmpty())
+    {
+        g.setColour(theme::bgDeep.withAlpha(0.75f));
+        g.fillRoundedRectangle(trackControlsCardRect, 7.0f);
+        g.setColour(theme::borderSubtle);
+        g.drawRoundedRectangle(trackControlsCardRect, 7.0f, 1.0f);
+    }
+
     if (dragHovering)
     {
         g.setColour(theme::accentCyan.withAlpha(0.14f));
@@ -594,25 +590,28 @@ void SongPracticePanel::resized()
     statusLabel.setBounds(area.removeFromTop(18));
     area.removeFromTop(6);
 
-    // Transpose / Speed / Volume / Scale
-    auto rowT = area.removeFromTop(22);
-    transposeLbl.setBounds(rowT.removeFromLeft(62));
+    // Bordered TRACK CONTROLS card (Key Transpose, Speed, Scale Grid)
+    auto cardArea = area.removeFromTop(104);
+    trackControlsCardRect = cardArea.toFloat();
+    auto cardInner = cardArea.reduced(8, 6);
+
+    trackControlsHeader.setBounds(cardInner.removeFromTop(15));
+    cardInner.removeFromTop(4);
+
+    auto rowT = cardInner.removeFromTop(22);
+    transposeLbl.setBounds(rowT.removeFromLeft(58));
     transposeSlider.setBounds(rowT);
-    area.removeFromTop(4);
+    cardInner.removeFromTop(4);
 
-    auto rowS = area.removeFromTop(22);
-    speedLbl.setBounds(rowS.removeFromLeft(62));
+    auto rowS = cardInner.removeFromTop(22);
+    speedLbl.setBounds(rowS.removeFromLeft(58));
     speedSlider.setBounds(rowS);
-    area.removeFromTop(4);
+    cardInner.removeFromTop(4);
 
-    auto rowV = area.removeFromTop(22);
-    volLbl.setBounds(rowV.removeFromLeft(62));
-    volSlider.setBounds(rowV);
-    area.removeFromTop(5);
-
-    auto rowK = area.removeFromTop(24);
-    scaleLbl.setBounds(rowK.removeFromLeft(62));
+    auto rowK = cardInner.removeFromTop(23);
+    scaleLbl.setBounds(rowK.removeFromLeft(58));
     scaleBox.setBounds(rowK);
+
     area.removeFromTop(10);
 
     // Sub-tab selector (Songs | Takes | Notes)
@@ -750,8 +749,11 @@ void SongPracticePanel::TakeListModel::listBoxItemClicked(int row, const juce::M
     const auto& list = owner.library.getTakes();
     if (row >= 0 && row < static_cast<int>(list.size()))
     {
-        owner.selectedTakeId = list[static_cast<size_t>(row)].id;
+        const auto& take = list[static_cast<size_t>(row)];
+        owner.selectedTakeId = take.id;
         owner.refreshTakesList();
+        if (owner.onTakeSelectedForPreview)
+            owner.onTakeSelectedForPreview(take);
     }
 }
 

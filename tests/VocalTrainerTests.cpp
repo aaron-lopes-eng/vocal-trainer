@@ -382,6 +382,27 @@ void testBackingTrackPlayerAndYouTube()
     check(mutedPeak < 1e-6 && player.getSnapshot().positionSeconds > 0.0,
           "BackingTrackPlayer mute silences output while continuing playback timeline");
 
+    // Verify lock-free isPlaying() atomic + PitchDetector tracking of rendered take audio (440 Hz -> A4)
+    player.setMuted(false);
+    player.setTransposeSemitones(0.0f);
+    player.setSpeedRatio(1.0);
+    player.setPositionSeconds(0.1);
+    player.play();
+    check(player.isPlaying(), "BackingTrackPlayer lock-free isPlaying() reports true while playing");
+
+    std::vector<float> takeMono(2048, 0.0f), takeR(2048, 0.0f);
+    player.renderAndAdd(takeMono.data(), takeR.data(), 2048);
+    vt::PitchDetector takeDet(2048);
+    takeDet.prepare(sr);
+    vt::PitchResult takePitch;
+    for (int f = 0; f < 3; ++f)
+        takePitch = takeDet.processBlock(takeMono.data(), takeMono.size());
+    check(takePitch.voiced && takePitch.nearestMidiNote == 69 && std::abs(takePitch.centsOff) < 2.0,
+          "PitchDetector accurately tracks A4 (440 Hz) from played-back take buffer");
+
+    player.stop();
+    check(!player.isPlaying(), "BackingTrackPlayer lock-free isPlaying() reports false after stop");
+
     tmpWav.deleteFile();
 }
 

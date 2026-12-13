@@ -22,6 +22,15 @@ PitchGraphComponent::PitchGraphComponent()
     followLiveBtn.onClick = [this] { resetToLiveView(); };
     addChildComponent(followLiveBtn);
 
+    clearRollBtn.setColour(juce::TextButton::buttonColourId, theme::bgElevated);
+    clearRollBtn.onClick = [this]
+    {
+        clearAll();
+        if (onClearRollClicked)
+            onClearRollClicked();
+    };
+    addAndMakeVisible(clearRollBtn);
+
     resetMetricsBtn.setColour(juce::TextButton::buttonColourId, theme::bgElevated);
     resetMetricsBtn.onClick = [this]
     {
@@ -44,6 +53,7 @@ PitchGraphComponent::~PitchGraphComponent()
 void PitchGraphComponent::refreshLanguage()
 {
     followLiveBtn.setButtonText(tr("graph.followLive"));
+    clearRollBtn.setButtonText(tr("graph.clearRoll"));
     resetMetricsBtn.setButtonText(tr("metrics.reset"));
     repaint();
 }
@@ -66,12 +76,42 @@ void PitchGraphComponent::setScaleHighlight(int rootPitchClass, bool isMinor)
     repaint();
 }
 
+void PitchGraphComponent::setPinnedTake(const juce::String& takeTitle, const std::vector<RecordedPitchPoint>& points)
+{
+    pinnedTakeTitle = takeTitle;
+    playbackTakeTrace = points;
+    // Clear live scroll trace so the pinned take is displayed cleanly without doubling
+    trace.clear();
+    viewTimeOffsetSec = 0.0;
+    clampViewport();
+    syncScrollBars();
+    repaint();
+}
+
+void PitchGraphComponent::clearPinnedTake()
+{
+    pinnedTakeTitle.clear();
+    playbackTakeTrace.clear();
+    repaint();
+}
+
 void PitchGraphComponent::setTakeOverlay(const std::vector<RecordedPitchPoint>& points, bool isGhost)
 {
     if (isGhost)
         ghostTakeTrace = points;
     else
         playbackTakeTrace = points;
+    repaint();
+}
+
+void PitchGraphComponent::clearAll()
+{
+    trace.clear();
+    pinnedTakeTitle.clear();
+    playbackTakeTrace.clear();
+    ghostTakeTrace.clear();
+    viewTimeOffsetSec = 0.0;
+    syncScrollBars();
     repaint();
 }
 
@@ -240,7 +280,8 @@ void PitchGraphComponent::resized()
     hScroll.setBounds(kPianoWidth, h - kScrollBarSize, graphW, kScrollBarSize);
 
     followLiveBtn.setBounds(kPianoWidth + graphW - 128, graphH - 36, 116, 26);
-    resetMetricsBtn.setBounds(kPianoWidth + graphW - 64, 14, 52, 22);
+    resetMetricsBtn.setBounds(kPianoWidth + graphW - 60, 14, 48, 22);
+    clearRollBtn.setBounds(kPianoWidth + graphW - 134, 14, 70, 22);
     syncScrollBars();
 }
 
@@ -512,7 +553,7 @@ void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<fl
     const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
     const double rightRel = leftRel + visibleSeconds;
 
-    auto drawCurve = [&](const std::vector<RecordedPitchPoint>& pts, double anchorSec, juce::Colour col, float thickness)
+    auto drawCurve = [&](const std::vector<RecordedPitchPoint>& pts, double anchorSec, bool colorByAccuracy, juce::Colour fixedCol, float thickness)
     {
         if (pts.size() < 2)
             return;
@@ -523,7 +564,7 @@ void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<fl
             const auto& p1 = pts[i];
             if (!p0.voiced || !p1.voiced)
                 continue;
-            if ((p1.timeSec - p0.timeSec) > 0.20 || std::abs(p1.midiNote - p0.midiNote) > 7.0)
+            if ((p1.timeSec - p0.timeSec) > 0.22 || std::abs(p1.midiNote - p0.midiNote) > 7.0)
                 continue;
 
             const double rel0 = p0.timeSec - anchorSec;
@@ -535,6 +576,13 @@ void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<fl
             const float x1 = relSecToX(rel1, graphArea);
             const float y0 = midiToY(p0.midiNote, graphArea);
             const float y1 = midiToY(p1.midiNote, graphArea);
+
+            const auto col = colorByAccuracy ? colorForCentsError(std::abs(p1.centsError), false) : fixedCol;
+            if (colorByAccuracy)
+            {
+                g.setColour(col.withAlpha(0.22f));
+                g.drawLine(x0, y0, x1, y1, thickness + 3.5f);
+            }
             g.setColour(col);
             g.drawLine(x0, y0, x1, y1, thickness);
         }
@@ -542,13 +590,16 @@ void PitchGraphComponent::drawTakeOverlays(juce::Graphics& g, juce::Rectangle<fl
 
     if (!ghostTakeTrace.empty())
     {
-        const double anchor = takePlaying ? takePlaybackPosSec : (latestSongSnap.playing ? latestSongSnap.positionSeconds : ghostTakeTrace.back().timeSec);
-        drawCurve(ghostTakeTrace, anchor, theme::passaggioLine.withAlpha(0.55f), 2.2f);
+        const double anchor = takePlaying ? takePlaybackPosSec
+                                          : (latestSongSnap.playing ? latestSongSnap.positionSeconds : ghostTakeTrace.back().timeSec);
+        drawCurve(ghostTakeTrace, anchor, false, theme::passaggioLine.withAlpha(0.55f), 2.2f);
     }
 
-    if (takePlaying && !playbackTakeTrace.empty())
+    // Pinned / playing recorded take stays visible on the piano roll until user hits Clear Roll!
+    if (!playbackTakeTrace.empty())
     {
-        drawCurve(playbackTakeTrace, takePlaybackPosSec, theme::pitchWarn.withAlpha(0.92f), 2.6f);
+        const double anchor = takePlaying ? takePlaybackPosSec : playbackTakeTrace.back().timeSec;
+        drawCurve(playbackTakeTrace, anchor, true, theme::pitchWarn, 2.6f);
     }
 }
 
@@ -612,9 +663,32 @@ void PitchGraphComponent::drawPitchTrace(juce::Graphics& g, juce::Rectangle<floa
 
 void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
+    if (takePlaying || !playbackTakeTrace.empty())
+    {
+        if (!songModeActive && latestSched.mode == PracticeMode::FreeSing)
+        {
+            const float bannerW = std::min(graphArea.getWidth() - 370.0f, 440.0f);
+            if (bannerW >= 160.0f)
+            {
+                auto banner = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, bannerW, 34.0f);
+                g.setColour(theme::bgPanel.withAlpha(0.90f));
+                g.fillRoundedRectangle(banner, 8.0f);
+                g.setColour(takePlaying ? theme::pitchWarn.withAlpha(0.75f) : theme::accentCyan.withAlpha(0.55f));
+                g.drawRoundedRectangle(banner, 8.0f, 1.1f);
+
+                const juce::String label = (takePlaying ? tr("mode.takePlayback") : tr("graph.pinnedTake"))
+                                           + u8("  ·  ") + (pinnedTakeTitle.isNotEmpty() ? pinnedTakeTitle : "Take");
+                g.setColour(theme::textPrimary);
+                g.setFont(theme::makeFont(12.0f, true));
+                g.drawText(label, banner.toNearestInt().reduced(10, 0), juce::Justification::centredLeft, true);
+                return;
+            }
+        }
+    }
+
     if (songModeActive)
     {
-        const float bannerW = std::min(graphArea.getWidth() - 290.0f, 520.0f);
+        const float bannerW = std::min(graphArea.getWidth() - 370.0f, 480.0f);
         if (bannerW < 160.0f) return;
 
         auto banner = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, bannerW, 44.0f);
@@ -711,8 +785,8 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
 
 void PitchGraphComponent::drawMetricsPill(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
-    const float pillW = latestMetrics.vibratoActive ? 290.0f : 206.0f;
-    auto pill = juce::Rectangle<float>(graphArea.getRight() - pillW - 68.0f, graphArea.getY() + 12.0f, pillW, 26.0f);
+    const float pillW = latestMetrics.vibratoActive ? 286.0f : 200.0f;
+    auto pill = juce::Rectangle<float>(graphArea.getRight() - pillW - 142.0f, graphArea.getY() + 12.0f, pillW, 26.0f);
     if (pill.getX() < graphArea.getX() + 12.0f)
         return;
 

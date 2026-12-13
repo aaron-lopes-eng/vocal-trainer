@@ -54,7 +54,10 @@ void VocalTrainerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     synth.prepare(sampleRate);
     backingPlayer.prepare(sampleRate, samplesPerBlock);
     takePlayer.prepare(sampleRate, samplesPerBlock);
-    dryBlockScratch.assign(static_cast<size_t>(std::max(1024, samplesPerBlock * 2)), 0.0f);
+    const size_t scratchLen = static_cast<size_t>(std::max(1024, samplesPerBlock * 2));
+    dryBlockScratch.assign(scratchLen, 0.0f);
+    takeScratchL.assign(scratchLen, 0.0f);
+    takeScratchR.assign(scratchLen, 0.0f);
     analysisFifo.reset();
     previewFifo.reset();
 }
@@ -184,57 +187,53 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
     const float gain = inputGainLinear.load(std::memory_order_relaxed);
     const auto chanMode = static_cast<InputChannelMode>(inputChannelMode.load(std::memory_order_relaxed));
+    const bool isRec = takeRecorder.isRecording();
+    const bool analyzeTakePlayback = takePlayer.isPlaying() && !isRec;
 
-    // 1. Extract mono dry mic signal for pitch analysis + peak meter
+    auto pushToAnalysisFifo = [&](const float* monoData, int count)
+    {
+        if (count <= 0)
+            return;
+        int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
+        const int freeSpace = analysisFifo.getFreeSpace();
+        const int toWrite = std::min(count, freeSpace);
+        analysisFifo.prepareToWrite(toWrite, start1, size1, start2, size2);
+        if (size1 > 0)
+            std::copy_n(monoData, size1, analysisBuffer.data() + start1);
+        if (size2 > 0)
+            std::copy_n(monoData + size1, size2, analysisBuffer.data() + start2);
+        analysisFifo.finishedWrite(size1 + size2);
+    };
+
+    // 1. Extract mono dry mic signal for recording + (when not playing a take) live pitch analysis
     float blockPeak = 0.0f;
     if (totalIn > 0 && numSamples > 0)
     {
         const float* inL = buffer.getReadPointer(0);
         const float* inR = (totalIn > 1) ? buffer.getReadPointer(1) : nullptr;
+        const int scratchLimit = std::min(numSamples, static_cast<int>(dryBlockScratch.size()));
 
-        int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
-        const int freeSpace = analysisFifo.getFreeSpace();
-        const int toWrite = std::min(numSamples, freeSpace);
-        analysisFifo.prepareToWrite(toWrite, start1, size1, start2, size2);
-
-        auto getDrySample = [&](int idx) -> float
+        for (int i = 0; i < scratchLimit; ++i)
         {
             float s = 0.0f;
             if (chanMode == InputChannelMode::LeftOnly || inR == nullptr)
-                s = inL[idx];
+                s = inL[i];
             else if (chanMode == InputChannelMode::RightOnly)
-                s = inR[idx];
+                s = inR[i];
             else
-                s = 0.5f * (inL[idx] + inR[idx]);
-            return s * gain;
-        };
-
-        const bool isRec = takeRecorder.isRecording();
-        const int recLimit = std::min(numSamples, static_cast<int>(dryBlockScratch.size()));
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const float s = getDrySample(i);
-            blockPeak = std::max(blockPeak, std::abs(s));
-
-            if (isRec && i < recLimit)
-                dryBlockScratch[static_cast<size_t>(i)] = s;
-
-            if (i < size1)
-                analysisBuffer[static_cast<size_t>(start1 + i)] = s;
-            else if (i < size1 + size2)
-                analysisBuffer[static_cast<size_t>(start2 + (i - size1))] = s;
+                s = 0.5f * (inL[i] + inR[i]);
+            s *= gain;
+            dryBlockScratch[static_cast<size_t>(i)] = s;
+            if (!analyzeTakePlayback)
+                blockPeak = std::max(blockPeak, std::abs(s));
         }
-        analysisFifo.finishedWrite(size1 + size2);
 
-        if (isRec && recLimit > 0)
-            takeRecorder.writeMonoSamples(dryBlockScratch.data(), recLimit);
+        if (isRec && scratchLimit > 0)
+            takeRecorder.writeMonoSamples(dryBlockScratch.data(), scratchLimit);
+
+        if (!analyzeTakePlayback && scratchLimit > 0)
+            pushToAnalysisFifo(dryBlockScratch.data(), scratchLimit);
     }
-
-    // Smooth peak release for UI meter
-    const float prevPeak = inputPeakLevel.load(std::memory_order_relaxed);
-    const float nextPeak = (blockPeak >= prevPeak) ? blockPeak : (prevPeak * 0.88f + blockPeak * 0.12f);
-    inputPeakLevel.store(nextPeak, std::memory_order_relaxed);
 
     // 2. Output routing:
     //    - Standalone: mute mic output unless monitorDry is explicitly toggled on (avoids speaker feedback).
@@ -248,7 +247,6 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
     else if (isStandalone && totalIn > 0 && totalOut > 0)
     {
-        // Route chosen mic channel cleanly to both stereo outputs when monitoring dry in standalone
         const float* inL = buffer.getReadPointer(0);
         const float* inR = (totalIn > 1) ? buffer.getReadPointer(1) : nullptr;
         float* outL = buffer.getWritePointer(0);
@@ -284,7 +282,7 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             synth.allNotesOff();
     }
 
-    // 4. Advance exercise scheduler and mix guide piano into output
+    // 4. Advance exercise scheduler and mix guide piano + backing track + take playback
     const double sr = currentSampleRate.load(std::memory_order_relaxed);
     scheduler.advance(numSamples, sr, synth);
 
@@ -294,8 +292,39 @@ void VocalTrainerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         float* outR = (totalOut > 1) ? buffer.getWritePointer(1) : nullptr;
         synth.renderAndAdd(outL, outR, numSamples, guideVolume.load(std::memory_order_relaxed));
         backingPlayer.renderAndAdd(outL, outR, numSamples);
-        takePlayer.renderAndAdd(outL, outR, numSamples);
+
+        if (takePlayer.isPlaying())
+        {
+            const int n = std::min(numSamples, static_cast<int>(takeScratchL.size()));
+            std::fill_n(takeScratchL.data(), n, 0.0f);
+            std::fill_n(takeScratchR.data(), n, 0.0f);
+            takePlayer.renderAndAdd(takeScratchL.data(), takeScratchR.data(), n);
+
+            for (int i = 0; i < n; ++i)
+            {
+                const float l = takeScratchL[static_cast<size_t>(i)];
+                const float r = takeScratchR[static_cast<size_t>(i)];
+                outL[i] += l;
+                if (outR != nullptr)
+                    outR[i] += r;
+
+                if (analyzeTakePlayback)
+                {
+                    const float mono = 0.5f * (l + r);
+                    dryBlockScratch[static_cast<size_t>(i)] = mono;
+                    blockPeak = std::max(blockPeak, std::abs(mono));
+                }
+            }
+
+            if (analyzeTakePlayback && n > 0)
+                pushToAnalysisFifo(dryBlockScratch.data(), n);
+        }
     }
+
+    // Smooth peak release for UI meter
+    const float prevPeak = inputPeakLevel.load(std::memory_order_relaxed);
+    const float nextPeak = (blockPeak >= prevPeak) ? blockPeak : (prevPeak * 0.88f + blockPeak * 0.12f);
+    inputPeakLevel.store(nextPeak, std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* VocalTrainerProcessor::createEditor()

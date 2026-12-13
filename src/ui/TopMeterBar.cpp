@@ -81,15 +81,17 @@ void TopMeterBar::updateReadout(const PitchResult& pitch,
                                 float inputPeak,
                                 float noiseGateDb,
                                 const SchedulerSnapshot& sched,
-                                bool songModeActive)
+                                bool songModeActive,
+                                bool takePlaybackActive)
 {
     latestPitch = pitch;
     latestPeak = inputPeak;
     latestGateDb = noiseGateDb;
-    hasTarget = sched.hasActiveTarget && !songModeActive;
+    hasTarget = sched.hasActiveTarget && !songModeActive && !takePlaybackActive;
     targetMidi = sched.activeTargetMidi;
     practiceMode = sched.mode;
     inSongMode = songModeActive;
+    inTakePlayback = takePlaybackActive;
 
     if (pitch.voiced)
     {
@@ -143,15 +145,17 @@ void TopMeterBar::paint(juce::Graphics& g)
     g.setFont(theme::makeFont(15.5f, true));
     g.drawText(tr("app.title"), brandArea.removeFromTop(24), juce::Justification::centredLeft);
 
-    const juce::String modeLabel = inSongMode
-                                       ? tr("mode.song")
-                                       : ((practiceMode == PracticeMode::FreeSing)
-                                              ? tr("mode.free")
-                                              : (practiceMode == PracticeMode::Routine ? tr("mode.routine") : tr("mode.exercise")));
-    auto pillArea = brandArea.removeFromTop(18).withWidth(148).toFloat();
-    g.setColour(theme::accentIndigo.withAlpha(0.25f));
+    const juce::String modeLabel = inTakePlayback
+                                       ? tr("mode.takePlayback")
+                                       : (inSongMode
+                                              ? tr("mode.song")
+                                              : ((practiceMode == PracticeMode::FreeSing)
+                                                     ? tr("mode.free")
+                                                     : (practiceMode == PracticeMode::Routine ? tr("mode.routine") : tr("mode.exercise"))));
+    auto pillArea = brandArea.removeFromTop(18).withWidth(152).toFloat();
+    g.setColour((inTakePlayback ? theme::pitchWarn : theme::accentIndigo).withAlpha(0.25f));
     g.fillRoundedRectangle(pillArea, 4.0f);
-    g.setColour(theme::accentCyan);
+    g.setColour(inTakePlayback ? theme::pitchWarn : theme::accentCyan);
     g.setFont(theme::makeFont(10.0f, true));
     g.drawText(modeLabel, pillArea.toNearestInt(), juce::Justification::centred);
 

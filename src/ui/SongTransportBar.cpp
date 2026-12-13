@@ -86,7 +86,7 @@ void SongTransportBar::updateState(const BackingTrackSnapshot& snap,
     stopBtn.setEnabled(hasTrack);
     fwd5Btn.setEnabled(hasTrack);
     fwd10Btn.setEnabled(hasTrack);
-    recTrackBtn.setEnabled(hasTrack || isRecording);
+    recTrackBtn.setEnabled(true);
     setABtn.setEnabled(hasTrack);
     setBBtn.setEnabled(hasTrack);
     loopToggle.setEnabled(hasTrack);
@@ -104,7 +104,8 @@ void SongTransportBar::updateState(const BackingTrackSnapshot& snap,
     recTrackBtn.setToggleState(isRecording, juce::dontSendNotification);
     recTrackBtn.setColour(juce::TextButton::buttonColourId, isRecording ? theme::pitchOff : theme::pitchOff.withAlpha(0.32f));
     recTrackBtn.setColour(juce::TextButton::buttonOnColourId, theme::pitchOff);
-    recTrackBtn.setButtonText(isRecording ? (tr("ctrl.stopRec") + " " + formatDuration(recordingSeconds)) : tr("song.recWithTrack"));
+    const juce::String idleRecLabel = hasTrack ? tr("song.recWithTrack") : tr("ctrl.rec");
+    recTrackBtn.setButtonText(isRecording ? (tr("ctrl.stopRec") + " " + formatDuration(recordingSeconds)) : idleRecLabel);
 
     loopToggle.setToggleState(snap.loopEnabled, juce::dontSendNotification);
     repaint();

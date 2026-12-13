@@ -63,6 +63,7 @@ public:
 
     // Renders backing track audio and mixes into outL/outR on the audio thread
     void renderAndAdd(float* outL, float* outR, int numSamples) noexcept;
+    bool isPlaying() const noexcept { return playingAtomic.load(std::memory_order_relaxed); }
 
     BackingTrackSnapshot getSnapshot() const;
 
@@ -80,6 +81,7 @@ private:
 
     bool loaded = false;
     bool playing = false;
+    std::atomic<bool> playingAtomic { false };
     double readPosSamples = 0.0;
 
     bool loopEnabled = false;

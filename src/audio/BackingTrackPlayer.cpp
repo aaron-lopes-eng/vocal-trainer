@@ -34,6 +34,7 @@ void BackingTrackPlayer::releaseResources()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
     playing = false;
+    playingAtomic.store(false, std::memory_order_relaxed);
     stretcher.reset();
 }
 
@@ -106,6 +107,7 @@ bool BackingTrackPlayer::loadFile(const juce::File& file, const juce::String& di
     currentFilePath = file.getFullPathName();
     loaded = true;
     playing = false;
+    playingAtomic.store(false, std::memory_order_relaxed);
     readPosSamples = 0.0;
     loopEnabled = false;
     loopASec = 0.0;
@@ -118,6 +120,7 @@ void BackingTrackPlayer::unload()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
     playing = false;
+    playingAtomic.store(false, std::memory_order_relaxed);
     loaded = false;
     songBuffer.setSize(0, 0);
     durationSeconds = 0.0;
@@ -137,12 +140,14 @@ void BackingTrackPlayer::play()
     if (readPosSamples >= static_cast<double>(songBuffer.getNumSamples()) - 1.0)
         readPosSamples = loopEnabled ? (loopASec * engineSampleRate) : 0.0;
     playing = true;
+    playingAtomic.store(true, std::memory_order_relaxed);
 }
 
 void BackingTrackPlayer::pause()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
     playing = false;
+    playingAtomic.store(false, std::memory_order_relaxed);
 }
 
 void BackingTrackPlayer::togglePlayPause()
@@ -152,12 +157,14 @@ void BackingTrackPlayer::togglePlayPause()
     if (playing)
     {
         playing = false;
+        playingAtomic.store(false, std::memory_order_relaxed);
     }
     else
     {
         if (readPosSamples >= static_cast<double>(songBuffer.getNumSamples()) - 1.0)
             readPosSamples = loopEnabled ? (loopASec * engineSampleRate) : 0.0;
         playing = true;
+        playingAtomic.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -165,6 +172,7 @@ void BackingTrackPlayer::stop()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
     playing = false;
+    playingAtomic.store(false, std::memory_order_relaxed);
     readPosSamples = loopEnabled ? (loopASec * engineSampleRate) : 0.0;
     stretcher.reset();
 }
@@ -289,6 +297,7 @@ void BackingTrackPlayer::readFromSongWrappedLocked(float* dstL, float* dstR, int
             dstL[i] = 0.0f;
             dstR[i] = 0.0f;
             playing = false;
+            playingAtomic.store(false, std::memory_order_relaxed);
             continue;
         }
 

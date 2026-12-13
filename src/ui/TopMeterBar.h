@@ -18,7 +18,8 @@ public:
                        float inputPeak,
                        float noiseGateDb,
                        const SchedulerSnapshot& sched,
-                       bool songModeActive);
+                       bool songModeActive,
+                       bool takePlaybackActive);
 
     void setEditorToggleState(bool editorOpen);
     void syncLanguage(Language pref);
@@ -40,6 +41,7 @@ private:
     double targetMidi = 0.0;
     PracticeMode practiceMode = PracticeMode::Routine;
     bool inSongMode = false;
+    bool inTakePlayback = false;
     bool isEditorOpen = false;
     bool updatingLangBox = false;
 

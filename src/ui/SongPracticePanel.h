@@ -40,6 +40,7 @@ public:
     std::function<void(int rootPitchClass, bool isMinor)> onScaleHighlightChanged;
     std::function<void()> onSongLoadedAndActivated;
     std::function<void(const std::vector<RecordedPitchPoint>& points, bool isGhost)> onTakePitchOverlayChanged;
+    std::function<void(const TakeItem& take)> onTakeSelectedForPreview;
     std::function<void(const TakeItem& take, bool withBacking)> onPlayTakeRequested;
     std::function<void()> onStopTakeRequested;
 
@@ -98,13 +99,13 @@ private:
     juce::TextButton ytImportBtn;
     juce::Label statusLabel;
 
-    // Backing Track Sound Controls
+    // Backing Track Sound Controls (grouped inside TRACK CONTROLS card)
+    juce::Label trackControlsHeader;
+    juce::Rectangle<float> trackControlsCardRect;
     juce::Label transposeLbl;
     juce::Slider transposeSlider;
     juce::Label speedLbl;
     juce::Slider speedSlider;
-    juce::Label volLbl;
-    juce::Slider volSlider;
     juce::Label scaleLbl;
     juce::ComboBox scaleBox;
 

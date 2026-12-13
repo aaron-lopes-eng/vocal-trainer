@@ -27,9 +27,12 @@ public:
     void setMetrics(const VocalMetricsSnapshot& metrics);
     void setSongModeStatus(bool active, const BackingTrackSnapshot& songSnap);
     void setScaleHighlight(int rootPitchClass, bool isMinor);
+    void setPinnedTake(const juce::String& takeTitle, const std::vector<RecordedPitchPoint>& points);
+    void clearPinnedTake();
     void setTakeOverlay(const std::vector<RecordedPitchPoint>& points, bool isGhost);
     void updateTakePlaybackPosition(bool playing, double posSec);
     void clearTrace();
+    void clearAll();
     void refreshLanguage();
     void resetToLiveView();
 
@@ -38,6 +41,7 @@ public:
 
     std::function<void(int midiNote, bool isNoteOn)> onPianoKeyTriggered;
     std::function<void()> onResetMetricsClicked;
+    std::function<void()> onClearRollClicked;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -76,6 +80,7 @@ private:
     bool scaleIsMinor = false;
 
     std::vector<RecordedPitchPoint> playbackTakeTrace;
+    juce::String pinnedTakeTitle;
     std::vector<RecordedPitchPoint> ghostTakeTrace;
     bool takePlaying = false;
     double takePlaybackPosSec = 0.0;
@@ -104,6 +109,7 @@ private:
     juce::ScrollBar vScroll { true };
     juce::ScrollBar hScroll { false };
     juce::TextButton followLiveBtn;
+    juce::TextButton clearRollBtn;
     juce::TextButton resetMetricsBtn;
     bool updatingScrollBars = false;
 

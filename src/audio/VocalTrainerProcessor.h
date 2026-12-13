@@ -90,6 +90,8 @@ private:
     BackingTrackPlayer takePlayer;
     TakeRecorder takeRecorder;
     std::vector<float> dryBlockScratch;
+    std::vector<float> takeScratchL;
+    std::vector<float> takeScratchR;
 
     // Lock-free FIFO for dry mono audio -> PitchDetector
     static constexpr int kAnalysisFifoSize = 16384;
