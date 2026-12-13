@@ -105,6 +105,8 @@ endif()
 juce_add_plugin(VocalTrainer
     COMPANY_NAME "VocalTrainer"
     PRODUCT_NAME "Vocal Trainer"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon_512.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon_128.png"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
