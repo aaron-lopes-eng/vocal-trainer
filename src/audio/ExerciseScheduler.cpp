@@ -39,7 +39,7 @@ void ExerciseScheduler::loadFreeSing()
     keyIndex = 0;
     beatInKey = 0.0;
     elapsedSeconds = 0.0;
-    chordSounding = false;
+    activeChordPhase = 0;
     activeChordNotes.clear();
     activeNoteStepIndex = -1;
     activeNoteMidi = -1;
@@ -65,7 +65,7 @@ void ExerciseScheduler::loadSingleExercise(const Exercise& ex)
     keyIndex = 0;
     beatInKey = 0.0;
     elapsedSeconds = 0.0;
-    chordSounding = false;
+    activeChordPhase = 0;
     activeChordNotes.clear();
     activeNoteStepIndex = -1;
     activeNoteMidi = -1;
@@ -104,7 +104,7 @@ void ExerciseScheduler::loadRoutine(const Routine& routine, const std::vector<Ex
     keyIndex = 0;
     beatInKey = 0.0;
     elapsedSeconds = 0.0;
-    chordSounding = false;
+    activeChordPhase = 0;
     activeChordNotes.clear();
     activeNoteStepIndex = -1;
     activeNoteMidi = -1;
@@ -125,7 +125,7 @@ void ExerciseScheduler::play()
         elapsedSeconds = 0.0;
         activeNoteStepIndex = -1;
         activeNoteMidi = -1;
-        chordSounding = false;
+        activeChordPhase = 0;
         activeChordNotes.clear();
     }
     playing = true;
@@ -228,7 +228,7 @@ void ExerciseScheduler::releaseActiveNotes(PianoGuideSynth& synth)
     for (int n : activeChordNotes)
         synth.noteOff(n);
     activeChordNotes.clear();
-    chordSounding = false;
+    activeChordPhase = 0;
 
     if (activeNoteMidi >= 0)
     {
@@ -248,7 +248,7 @@ void ExerciseScheduler::resetCurrentKeyState(PianoGuideSynth* synth)
     else
     {
         activeChordNotes.clear();
-        chordSounding = false;
+        activeChordPhase = 0;
         activeNoteMidi = -1;
         activeNoteStepIndex = -1;
         activeNoteReleasedEarly = false;
@@ -312,27 +312,63 @@ void ExerciseScheduler::triggerForCurrentBeatLocked(double prevBeat, double curr
 
     const int root = ce.rootSequence[static_cast<size_t>(std::clamp(keyIndex, 0, static_cast<int>(ce.rootSequence.size()) - 1))];
     const double chordEnd = ex.playChordCue ? ex.chordCueBeats : 0.0;
+    const double patternEnd = chordEnd + ex.patternBeats();
 
-    // 1. Optional anchor triad chord cue (helps singer lock onto new key)
-    if (ex.playChordCue)
+    auto findFirstNoteOffset = [&]() -> int
     {
-        if (!chordSounding && currBeat >= 0.0 && currBeat < chordEnd * 0.85 && prevBeat <= 0.05)
+        for (const auto& n : ex.notes)
+            if (!n.isRest())
+                return n.semitoneOffset;
+        return 0;
+    };
+
+    auto findLastNoteOffset = [&]() -> int
+    {
+        for (auto it = ex.notes.rbegin(); it != ex.notes.rend(); ++it)
+            if (!it->isRest())
+                return it->semitoneOffset;
+        return 0;
+    };
+
+    auto playTriad = [&](int chordRootMidi, float velocity)
+    {
+        for (int n : activeChordNotes)
+            synth.noteOff(n);
+        activeChordNotes.clear();
+
+        const int clampedRoot = std::clamp(chordRootMidi, 36, 84);
+        const int triad[3] = { clampedRoot, clampedRoot + 4, clampedRoot + 7 };
+        for (int n : triad)
         {
-            const int triad[3] = { root, root + 4, root + 7 };
-            activeChordNotes.clear();
-            for (int n : triad)
-            {
-                synth.noteOn(n, 0.45f, false);
-                activeChordNotes.push_back(n);
-            }
-            chordSounding = true;
+            synth.noteOn(n, velocity, false);
+            activeChordNotes.push_back(n);
         }
-        else if (chordSounding && currBeat >= chordEnd * 0.82)
+    };
+
+    auto releaseChord = [&]()
+    {
+        for (int n : activeChordNotes)
+            synth.noteOff(n);
+        activeChordNotes.clear();
+        activeChordPhase = 0;
+    };
+
+    // 1. Opening / Next-Key Anchor Chord (localizes singer on incoming key before singing)
+    if (ex.playChordCue && chordEnd > 0.0)
+    {
+        const double openRelease = chordEnd * 0.84;
+        if (activeChordPhase != 1 && currBeat >= 0.0 && currBeat < openRelease && prevBeat <= 0.12)
         {
-            for (int n : activeChordNotes)
-                synth.noteOff(n);
-            activeChordNotes.clear();
-            chordSounding = false;
+            const int firstOff = findFirstNoteOffset();
+            const int mod12 = ((firstOff % 12) + 12) % 12;
+            const bool inRootTriad = (mod12 == 0 || mod12 == 4 || mod12 == 7);
+            const int openingChordRoot = inRootTriad ? root : (root + firstOff);
+            playTriad(openingChordRoot, 0.50f);
+            activeChordPhase = 1;
+        }
+        else if (activeChordPhase == 1 && currBeat >= openRelease)
+        {
+            releaseChord();
         }
     }
 
@@ -413,6 +449,29 @@ void ExerciseScheduler::triggerForCurrentBeatLocked(double prevBeat, double curr
             activeNoteReleasedEarly = true;
         }
     }
+
+    // 3. Closing / Last-Note Cadence Chord (plays immediately after the sequence ends,
+    //    forming a two-chord transition together with the next key's opening chord)
+    if (ex.playChordCue && ex.restBetweenKeysBeats >= 0.5)
+    {
+        const double closeStart = patternEnd + std::min(0.06, ex.restBetweenKeysBeats * 0.08);
+        const double closeRelease = patternEnd + ex.restBetweenKeysBeats * 0.86;
+        if (activeChordPhase != 2 && currBeat >= closeStart && currBeat < closeRelease && prevBeat <= closeStart + 0.12)
+        {
+            if (activeNoteMidi >= 0)
+            {
+                synth.noteOff(activeNoteMidi);
+                activeNoteMidi = -1;
+            }
+            const int lastOff = findLastNoteOffset();
+            playTriad(root + lastOff, 0.43f);
+            activeChordPhase = 2;
+        }
+        else if (activeChordPhase == 2 && currBeat >= closeRelease)
+        {
+            releaseChord();
+        }
+    }
 }
 
 double ExerciseScheduler::computeTotalEstimatedSecondsLocked() const
@@ -441,10 +500,10 @@ void ExerciseScheduler::appendKeyVisualsLocked(const CompiledExercise& ce,
     const double secPerBeat = 60.0 / std::max(30.0, ce.bpm);
 
     double cursorBeats = 0.0;
-    if (ex.playChordCue)
+    if (ex.playChordCue && ex.chordCueBeats > 0.0)
     {
         const double s0 = keyStartRelSec;
-        const double s1 = keyStartRelSec + ex.chordCueBeats * secPerBeat;
+        const double s1 = keyStartRelSec + (ex.chordCueBeats * 0.88) * secPerBeat;
         if (s1 >= -pastSec && s0 <= futureSec)
         {
             TargetNoteVisual v;
@@ -459,6 +518,7 @@ void ExerciseScheduler::appendKeyVisualsLocked(const CompiledExercise& ce,
         cursorBeats += ex.chordCueBeats;
     }
 
+    int lastNoteOffset = 0;
     for (size_t i = 0; i < ex.notes.size(); ++i)
     {
         const auto& step = ex.notes[i];
@@ -466,25 +526,48 @@ void ExerciseScheduler::appendKeyVisualsLocked(const CompiledExercise& ce,
         const double s0 = keyStartRelSec + cursorBeats * secPerBeat;
         const double s1 = s0 + (step.isStaccato ? dur * 0.55 : dur * 0.94) * secPerBeat;
 
-        if (!step.isRest() && s1 >= -pastSec && s0 <= futureSec)
+        if (!step.isRest())
         {
-            TargetNoteVisual v;
-            v.startRelSec = s0;
-            v.endRelSec = s1;
-            v.endMidi = static_cast<double>(root + step.semitoneOffset);
-            if (step.isGlide && i > 0 && !ex.notes[i - 1].isRest())
-                v.startMidi = static_cast<double>(root + ex.notes[i - 1].semitoneOffset);
-            else
-                v.startMidi = v.endMidi;
+            lastNoteOffset = step.semitoneOffset;
+            if (s1 >= -pastSec && s0 <= futureSec)
+            {
+                TargetNoteVisual v;
+                v.startRelSec = s0;
+                v.endRelSec = s1;
+                v.endMidi = static_cast<double>(root + step.semitoneOffset);
+                if (step.isGlide && i > 0 && !ex.notes[i - 1].isRest())
+                    v.startMidi = static_cast<double>(root + ex.notes[i - 1].semitoneOffset);
+                else
+                    v.startMidi = v.endMidi;
 
-            v.isChordCue = false;
-            v.isGlide = step.isGlide;
-            v.isStaccato = step.isStaccato;
-            v.keyRootMidi = root;
-            out.push_back(v);
+                v.isChordCue = false;
+                v.isGlide = step.isGlide;
+                v.isStaccato = step.isStaccato;
+                v.keyRootMidi = root;
+                out.push_back(v);
+            }
         }
 
         cursorBeats += dur;
+    }
+
+    // Visual pill for the closing / last-note cadence chord before the next key's opening chord
+    if (ex.playChordCue && ex.restBetweenKeysBeats >= 0.5)
+    {
+        const double closeStartSec = keyStartRelSec + (cursorBeats + 0.06) * secPerBeat;
+        const double closeEndSec = keyStartRelSec + (cursorBeats + ex.restBetweenKeysBeats * 0.88) * secPerBeat;
+        if (closeEndSec >= -pastSec && closeStartSec <= futureSec)
+        {
+            const int closingRoot = std::clamp(root + lastNoteOffset, 36, 84);
+            TargetNoteVisual v;
+            v.startRelSec = closeStartSec;
+            v.endRelSec = closeEndSec;
+            v.startMidi = static_cast<double>(closingRoot);
+            v.endMidi = static_cast<double>(closingRoot);
+            v.isChordCue = true;
+            v.keyRootMidi = closingRoot;
+            out.push_back(v);
+        }
     }
 }
 

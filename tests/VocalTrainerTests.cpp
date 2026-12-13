@@ -169,9 +169,27 @@ void testSchedulerAndSynth()
     sched.loadRoutine(*r10, lib.getExercises());
     sched.play();
 
-    auto snap0 = sched.getSnapshot(4.0, 4.0);
+    auto snap0 = sched.getSnapshot(4.0, 8.0);
     check(snap0.playing && snap0.totalExercises == 6 && !snap0.visibleTargets.empty(),
           "Scheduler initializes playing snapshot with visible target notes");
+
+    // Verify two-chord transition between key 0 (closing chord) and key 1 (next-key opening chord)
+    int chordCueCount = 0;
+    bool foundTwoChordTransition = false;
+    for (size_t i = 0; i < snap0.visibleTargets.size(); ++i)
+    {
+        if (snap0.visibleTargets[i].isChordCue)
+        {
+            ++chordCueCount;
+            if (i > 0 && snap0.visibleTargets[i - 1].isChordCue
+                && snap0.visibleTargets[i].keyRootMidi == snap0.visibleTargets[i - 1].keyRootMidi + 1)
+            {
+                foundTwoChordTransition = true;
+            }
+        }
+    }
+    check(chordCueCount >= 3 && foundTwoChordTransition,
+          "Scheduler emits two-chord transition (last-note chord -> next-key chord) between exercise parts");
 
     // Advance 6 seconds of audio and confirm synth produces clean, non-NaN audio
     std::vector<float> outL(512, 0.0f);

@@ -109,7 +109,7 @@ private:
     double elapsedSeconds = 0.0;
 
     // Track currently triggered notes so we send clean note-offs
-    bool chordSounding = false;
+    int activeChordPhase = 0; // 0 = none, 1 = opening/next-key chord, 2 = closing/last-note chord
     std::vector<int> activeChordNotes;
     int activeNoteStepIndex = -1;
     int activeNoteMidi = -1;
