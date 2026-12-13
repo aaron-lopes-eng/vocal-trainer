@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+
 project(VocalTrainer VERSION 0.2.0 LANGUAGES C CXX)
+
+# Statically link the MSVC runtime (/MT in Release) so Vocal Trainer.exe runs
+# on any Windows 10/11 PC without needing the VC++ Redistributable installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

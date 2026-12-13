@@ -8,6 +8,16 @@ namespace
 {
 juce::File searchPathForBinary(const juce::String& exeName)
 {
+    // 0. Portable bundle folders next to the executable: <exeDir>/tools/ and <exeDir>/
+    const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    auto bundledTools = exeDir.getChildFile("tools").getChildFile(exeName);
+    if (bundledTools.existsAsFile())
+        return bundledTools;
+
+    auto besideExe = exeDir.getChildFile(exeName);
+    if (besideExe.existsAsFile())
+        return besideExe;
+
     // 1. App-local tools folder: %APPDATA%/VocalTrainer/tools/
     auto appTools = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                         .getChildFile("VocalTrainer")
