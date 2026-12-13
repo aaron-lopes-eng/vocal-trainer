@@ -27,6 +27,7 @@ public:
 
     static bool isValidYouTubeUrl(const juce::String& url);
     static juce::String extractVideoId(const juce::String& url);
+    static juce::String sanitizeTitleOutput(const juce::String& rawOutput, const juce::String& fallback);
     static juce::File getSongsCacheDirectory();
     static juce::File findYtDlpExecutable();
     static juce::File findFfmpegDirectory();

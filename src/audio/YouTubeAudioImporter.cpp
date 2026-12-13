@@ -107,9 +107,38 @@ public:
             if (cached.existsAsFile() && cached.getSize() > 4096)
             {
                 auto metaFile = cacheDir.getChildFile("yt_" + videoId + ".title.txt");
+                juce::String cachedTitle = metaFile.existsAsFile() ? metaFile.loadFileAsString().trim() : juce::String();
+
+                // Self-heal any previously cached title that accidentally captured a yt-dlp WARNING line
+                if (cachedTitle.isEmpty() || cachedTitle.startsWithIgnoreCase("WARNING:") || cachedTitle.startsWithIgnoreCase("ERROR:"))
+                {
+                    const auto ytDlp = YouTubeAudioImporter::findYtDlpExecutable();
+                    if (ytDlp.existsAsFile())
+                    {
+                        juce::ChildProcess titleProc;
+                        juce::StringArray args;
+                        args.add(ytDlp.getFullPathName());
+                        args.add("--no-playlist");
+                        args.add("--no-warnings");
+                        args.add("--print");
+                        args.add("title");
+                        args.add(url);
+                        if (titleProc.start(args))
+                        {
+                            const auto out = titleProc.readAllProcessOutput();
+                            titleProc.waitForProcessToFinish(15000);
+                            if (titleProc.getExitCode() == 0)
+                            {
+                                cachedTitle = YouTubeAudioImporter::sanitizeTitleOutput(out, "YouTube " + videoId);
+                                metaFile.replaceWithText(cachedTitle);
+                            }
+                        }
+                    }
+                }
+
                 res.success = true;
                 res.audioFile = cached;
-                res.title = metaFile.existsAsFile() ? metaFile.loadFileAsString().trim() : ("YouTube " + videoId);
+                res.title = cachedTitle.isNotEmpty() ? cachedTitle : ("YouTube " + videoId);
                 notifyStatus(tr("yt.loadedCache"));
                 finish(res);
                 return;
@@ -126,22 +155,23 @@ public:
 
         notifyStatus(tr("yt.fetchingInfo"));
 
-        // 1. Fetch video title cleanly
+        // 1. Fetch video title cleanly (suppressing stderr warnings)
         juce::String videoTitle = "YouTube " + videoId;
         {
             juce::ChildProcess titleProc;
             juce::StringArray args;
             args.add(ytDlp.getFullPathName());
             args.add("--no-playlist");
+            args.add("--no-warnings");
             args.add("--print");
             args.add("title");
             args.add(url);
             if (titleProc.start(args))
             {
-                const auto out = titleProc.readAllProcessOutput().trim();
+                const auto out = titleProc.readAllProcessOutput();
                 titleProc.waitForProcessToFinish(15000);
-                if (out.isNotEmpty() && titleProc.getExitCode() == 0)
-                    videoTitle = out.upToFirstOccurrenceOf("\n", false, false).trim();
+                if (titleProc.getExitCode() == 0)
+                    videoTitle = YouTubeAudioImporter::sanitizeTitleOutput(out, videoTitle);
             }
         }
 
@@ -245,6 +275,24 @@ YouTubeAudioImporter::~YouTubeAudioImporter()
 bool YouTubeAudioImporter::isValidYouTubeUrl(const juce::String& url)
 {
     return extractVideoId(url).isNotEmpty();
+}
+
+juce::String YouTubeAudioImporter::sanitizeTitleOutput(const juce::String& rawOutput, const juce::String& fallback)
+{
+    juce::StringArray lines;
+    lines.addLines(rawOutput);
+    for (int i = lines.size() - 1; i >= 0; --i)
+    {
+        const auto line = lines[i].trim();
+        if (line.isEmpty())
+            continue;
+        if (line.startsWithIgnoreCase("WARNING:")
+            || line.startsWithIgnoreCase("ERROR:")
+            || line.startsWithIgnoreCase("Deprecated"))
+            continue;
+        return line;
+    }
+    return fallback;
 }
 
 juce::String YouTubeAudioImporter::extractVideoId(const juce::String& rawUrl)

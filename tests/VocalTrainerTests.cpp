@@ -296,6 +296,10 @@ void testBackingTrackPlayerAndYouTube()
           "YouTube parser extracts music.youtube.com ID");
     check(!vt::YouTubeAudioImporter::isValidYouTubeUrl("https://example.com/song.mp3"),
           "YouTube parser rejects non-YouTube URL");
+    check(vt::YouTubeAudioImporter::sanitizeTitleOutput(
+              "WARNING: [youtube] No supported JavaScript runtime could be found.\n10 Minute Vocal Warm Up\n",
+              "Fallback") == "10 Minute Vocal Warm Up",
+          "YouTube title sanitizer ignores yt-dlp stderr WARNING lines");
 
     check(vt::YouTubeAudioImporter::findYtDlpExecutable().existsAsFile(),
           "YouTubeAudioImporter locates yt-dlp.exe");

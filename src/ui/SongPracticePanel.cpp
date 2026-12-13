@@ -304,6 +304,13 @@ bool SongPracticePanel::loadLocalAudioFile(const juce::File& file,
 
 void SongPracticePanel::loadSongItem(const SongItem& song)
 {
+    if (song.sourceUrl.isNotEmpty()
+        && (song.title.startsWithIgnoreCase("WARNING:") || song.title.startsWithIgnoreCase("ERROR:")))
+    {
+        importYouTubeUrl(song.sourceUrl);
+        return;
+    }
+
     const juce::File f(song.filePath);
     if (!f.existsAsFile())
     {
