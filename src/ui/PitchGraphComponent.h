@@ -6,25 +6,36 @@
 #include "../model/VocalModels.h"
 #include <deque>
 #include <functional>
+#include <utility>
 
 namespace vt
 {
 
-class PitchGraphComponent final : public juce::Component
+class PitchGraphComponent final : public juce::Component,
+                                  private juce::ScrollBar::Listener
 {
 public:
     PitchGraphComponent();
+    ~PitchGraphComponent() override;
 
     void setUserProfile(const UserProfile& profile);
     void pushFrame(double nowSec, const PitchResult& pitch, const SchedulerSnapshot& sched);
     void clearTrace();
+    void refreshLanguage();
+    void resetToLiveView();
+
+    // Returns { pastSec, futureSec } currently needed for scheduler target-note visuals
+    std::pair<double, double> getRequiredSnapshotWindow() const noexcept;
 
     std::function<void(int midiNote, bool isNoteOn)> onPianoKeyTriggered;
 
     void paint(juce::Graphics& g) override;
+    void resized() override;
+    void mouseMove(const juce::MouseEvent& e) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
 private:
@@ -38,8 +49,12 @@ private:
     };
 
     static constexpr int kPianoWidth = 66;
-    static constexpr double kHistorySeconds = 4.6;
-    static constexpr double kFutureSeconds = 3.8;
+    static constexpr int kScrollBarSize = 12;
+    static constexpr double kMinMidi = 24.0;
+    static constexpr double kMaxMidi = 108.0;
+    static constexpr double kMaxPastHistorySec = 120.0;
+    static constexpr double kMaxFuturePreviewSec = 60.0;
+    static constexpr double kPlayheadAnchorFrac = 0.55;
 
     UserProfile userProfile;
     SchedulerSnapshot latestSched;
@@ -48,13 +63,34 @@ private:
 
     std::deque<TracePoint> trace;
 
-    // Vertical viewport in continuous MIDI notes
+    // 2D Viewport (vertical pitch + horizontal time)
     double centerMidi = 57.0;
     double visibleSemitones = 28.0;
+    double viewTimeOffsetSec = 0.0;   // 0.0 = live follow; < 0 = past; > 0 = future
+    double visibleSeconds = 8.4;      // Horizontal zoom span in seconds
     double manualScrollHoldSec = 0.0;
+
+    // Direct drag-panning state
+    bool isPanning = false;
+    juce::Point<float> panStartMouse;
+    double panStartCenterMidi = 57.0;
+    double panStartTimeOffset = 0.0;
 
     // Interactive piano preview tracking
     int pressedPianoMidi = -1;
+
+    // Scrollbars & live-return pill
+    juce::ScrollBar vScroll { true };
+    juce::ScrollBar hScroll { false };
+    juce::TextButton followLiveBtn;
+    bool updatingScrollBars = false;
+
+    void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
+    void clampViewport() noexcept;
+    void syncScrollBars();
+
+    juce::Rectangle<float> getPianoArea() const noexcept;
+    juce::Rectangle<float> getGraphArea() const noexcept;
 
     float midiToY(double midi, juce::Rectangle<float> graphArea) const noexcept;
     int yToMidi(float y, juce::Rectangle<float> graphArea) const noexcept;

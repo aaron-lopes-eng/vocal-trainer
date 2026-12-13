@@ -10,6 +10,33 @@ namespace vt
 PitchGraphComponent::PitchGraphComponent()
 {
     setOpaque(true);
+
+    vScroll.addListener(this);
+    hScroll.addListener(this);
+    vScroll.setAutoHide(false);
+    hScroll.setAutoHide(false);
+    addAndMakeVisible(vScroll);
+    addAndMakeVisible(hScroll);
+
+    followLiveBtn.setColour(juce::TextButton::buttonColourId, theme::accentIndigo);
+    followLiveBtn.onClick = [this] { resetToLiveView(); };
+    addChildComponent(followLiveBtn);
+
+    refreshLanguage();
+    clampViewport();
+    syncScrollBars();
+}
+
+PitchGraphComponent::~PitchGraphComponent()
+{
+    vScroll.removeListener(this);
+    hScroll.removeListener(this);
+}
+
+void PitchGraphComponent::refreshLanguage()
+{
+    followLiveBtn.setButtonText(tr("graph.followLive"));
+    repaint();
 }
 
 void PitchGraphComponent::setUserProfile(const UserProfile& profile)
@@ -19,12 +46,88 @@ void PitchGraphComponent::setUserProfile(const UserProfile& profile)
     const double span = std::max(18.0, static_cast<double>(profile.highMidiNote - profile.lowMidiNote) + 6.0);
     centerMidi = mid;
     visibleSemitones = std::clamp(span, 18.0, 42.0);
+    clampViewport();
+    syncScrollBars();
     repaint();
 }
 
 void PitchGraphComponent::clearTrace()
 {
     trace.clear();
+    viewTimeOffsetSec = 0.0;
+    syncScrollBars();
+    repaint();
+}
+
+void PitchGraphComponent::resetToLiveView()
+{
+    viewTimeOffsetSec = 0.0;
+    manualScrollHoldSec = 0.0;
+    clampViewport();
+    syncScrollBars();
+    repaint();
+}
+
+std::pair<double, double> PitchGraphComponent::getRequiredSnapshotWindow() const noexcept
+{
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double rightRel = leftRel + visibleSeconds;
+    const double pastSec = std::max(5.0, -leftRel + 2.0);
+    const double futureSec = std::max(5.0, rightRel + 2.0);
+    return { pastSec, futureSec };
+}
+
+void PitchGraphComponent::clampViewport() noexcept
+{
+    visibleSemitones = std::clamp(visibleSemitones, 12.0, 54.0);
+    const double halfV = visibleSemitones * 0.5;
+    centerMidi = std::clamp(centerMidi, kMinMidi + halfV, kMaxMidi - halfV);
+
+    visibleSeconds = std::clamp(visibleSeconds, 3.5, 24.0);
+    const double minOffset = -kMaxPastHistorySec + visibleSeconds * kPlayheadAnchorFrac;
+    const double maxOffset = kMaxFuturePreviewSec - visibleSeconds * (1.0 - kPlayheadAnchorFrac);
+    viewTimeOffsetSec = std::clamp(viewTimeOffsetSec, minOffset, maxOffset);
+}
+
+void PitchGraphComponent::syncScrollBars()
+{
+    updatingScrollBars = true;
+
+    // Vertical scrollbar: 0 = top (kMaxMidi), total = kMaxMidi - kMinMidi
+    const double vTotal = kMaxMidi - kMinMidi;
+    const double vStart = kMaxMidi - (centerMidi + visibleSemitones * 0.5);
+    vScroll.setRangeLimits(0.0, vTotal, juce::dontSendNotification);
+    vScroll.setCurrentRange(vStart, visibleSemitones, juce::dontSendNotification);
+
+    // Horizontal scrollbar: [-kMaxPastHistorySec, +kMaxFuturePreviewSec]
+    const double hStart = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    hScroll.setRangeLimits(-kMaxPastHistorySec, kMaxFuturePreviewSec, juce::dontSendNotification);
+    hScroll.setCurrentRange(hStart, visibleSeconds, juce::dontSendNotification);
+
+    followLiveBtn.setVisible(std::abs(viewTimeOffsetSec) > 0.15);
+
+    updatingScrollBars = false;
+}
+
+void PitchGraphComponent::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
+{
+    if (updatingScrollBars)
+        return;
+
+    if (bar == &vScroll)
+    {
+        centerMidi = (kMaxMidi - newRangeStart) - visibleSemitones * 0.5;
+        manualScrollHoldSec = 6.0;
+    }
+    else if (bar == &hScroll)
+    {
+        viewTimeOffsetSec = newRangeStart + visibleSeconds * kPlayheadAnchorFrac;
+        if (std::abs(viewTimeOffsetSec) < 0.12)
+            viewTimeOffsetSec = 0.0;
+    }
+
+    clampViewport();
+    followLiveBtn.setVisible(std::abs(viewTimeOffsetSec) > 0.15);
     repaint();
 }
 
@@ -48,22 +151,54 @@ void PitchGraphComponent::pushFrame(double nowSec, const PitchResult& pitch, con
 
     trace.push_back(pt);
 
-    const double cutoff = nowSec - (kHistorySeconds + 0.5);
+    const double cutoff = nowSec - (kMaxPastHistorySec + 2.0);
     while (!trace.empty() && trace.front().timeSec < cutoff)
         trace.pop_front();
 
-    // Gently track active exercise key center unless user manually scrolled recently
+    // Gently track active exercise key center unless user manually scrolled/panned
     if (manualScrollHoldSec > 0.0)
     {
         manualScrollHoldSec = std::max(0.0, manualScrollHoldSec - (1.0 / 60.0));
     }
-    else if (sched.playing && sched.mode != PracticeMode::FreeSing && sched.currentRootMidi > 0)
+    else if (!isPanning && std::abs(viewTimeOffsetSec) < 0.15
+             && sched.playing && sched.mode != PracticeMode::FreeSing && sched.currentRootMidi > 0)
     {
         const double desiredCenter = static_cast<double>(sched.currentRootMidi) + 4.5;
         centerMidi = centerMidi * 0.94 + desiredCenter * 0.06;
+        clampViewport();
+        syncScrollBars();
     }
 
     repaint();
+}
+
+juce::Rectangle<float> PitchGraphComponent::getPianoArea() const noexcept
+{
+    return juce::Rectangle<float>(0.0f, 0.0f,
+                                  static_cast<float>(kPianoWidth),
+                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize)));
+}
+
+juce::Rectangle<float> PitchGraphComponent::getGraphArea() const noexcept
+{
+    return juce::Rectangle<float>(static_cast<float>(kPianoWidth),
+                                  0.0f,
+                                  static_cast<float>(std::max(1, getWidth() - kPianoWidth - kScrollBarSize)),
+                                  static_cast<float>(std::max(1, getHeight() - kScrollBarSize)));
+}
+
+void PitchGraphComponent::resized()
+{
+    const int w = getWidth();
+    const int h = getHeight();
+    const int graphW = std::max(1, w - kPianoWidth - kScrollBarSize);
+    const int graphH = std::max(1, h - kScrollBarSize);
+
+    vScroll.setBounds(w - kScrollBarSize, 0, kScrollBarSize, graphH);
+    hScroll.setBounds(kPianoWidth, h - kScrollBarSize, graphW, kScrollBarSize);
+
+    followLiveBtn.setBounds(kPianoWidth + graphW - 128, graphH - 36, 116, 26);
+    syncScrollBars();
 }
 
 bool PitchGraphComponent::isBlackKey(int midi) noexcept
@@ -94,14 +229,14 @@ int PitchGraphComponent::yToMidi(float y, juce::Rectangle<float> graphArea) cons
 {
     const double topMidi = centerMidi + visibleSemitones * 0.5;
     const double norm = static_cast<double>(y - graphArea.getY()) / std::max(1.0, static_cast<double>(graphArea.getHeight()));
-    return std::clamp(static_cast<int>(std::round(topMidi - norm * visibleSemitones)), 24, 108);
+    return std::clamp(static_cast<int>(std::round(topMidi - norm * visibleSemitones)),
+                      static_cast<int>(kMinMidi), static_cast<int>(kMaxMidi));
 }
 
 float PitchGraphComponent::relSecToX(double relSec, juce::Rectangle<float> graphArea) const noexcept
 {
-    // Playhead (relSec == 0) sits at kHistorySeconds / (kHistorySeconds + kFutureSeconds)
-    const double totalSpan = kHistorySeconds + kFutureSeconds;
-    const double norm = (relSec + kHistorySeconds) / totalSpan;
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double norm = (relSec - leftRel) / visibleSeconds;
     return graphArea.getX() + static_cast<float>(norm) * graphArea.getWidth();
 }
 
@@ -109,21 +244,30 @@ void PitchGraphComponent::paint(juce::Graphics& g)
 {
     g.fillAll(theme::bgDeep);
 
-    auto full = getLocalBounds().toFloat();
-    auto pianoArea = full.removeFromLeft(static_cast<float>(kPianoWidth));
-    auto graphArea = full;
+    const auto pianoArea = getPianoArea();
+    const auto graphArea = getGraphArea();
 
-    drawGridAndMarkers(g, graphArea);
-    drawTargets(g, graphArea);
-    drawPitchTrace(g, graphArea);
-    drawExerciseBanner(g, graphArea);
+    {
+        juce::Graphics::ScopedSaveState clipState(g);
+        g.reduceClipRegion(graphArea.toNearestInt());
+        drawGridAndMarkers(g, graphArea);
+        drawTargets(g, graphArea);
+        drawPitchTrace(g, graphArea);
+        drawExerciseBanner(g, graphArea);
+    }
+
     drawPianoStrip(g, pianoArea);
+
+    // Subtle corner fills around scrollbars
+    g.setColour(theme::bgPanel);
+    g.fillRect(0, getHeight() - kScrollBarSize, kPianoWidth, kScrollBarSize);
+    g.fillRect(getWidth() - kScrollBarSize, getHeight() - kScrollBarSize, kScrollBarSize, kScrollBarSize);
 }
 
 void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
-    const int minMidi = std::max(24, static_cast<int>(std::floor(centerMidi - visibleSemitones * 0.5)) - 1);
-    const int maxMidi = std::min(108, static_cast<int>(std::ceil(centerMidi + visibleSemitones * 0.5)) + 1);
+    const int minMidi = std::max(static_cast<int>(kMinMidi), static_cast<int>(std::floor(centerMidi - visibleSemitones * 0.5)) - 1);
+    const int maxMidi = std::min(static_cast<int>(kMaxMidi), static_cast<int>(std::ceil(centerMidi + visibleSemitones * 0.5)) + 1);
     const float rowH = graphArea.getHeight() / static_cast<float>(visibleSemitones);
 
     const int userLow = std::min(userProfile.lowMidiNote, userProfile.highMidiNote);
@@ -143,22 +287,36 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
         g.setColour(rowCol);
         g.fillRect(graphArea.getX(), y0, graphArea.getWidth(), rowH);
 
-        // Subtle semitone center line (stronger on C notes)
         const bool isC = ((m % 12) == 0);
         g.setColour(isC ? theme::borderBright.withAlpha(0.50f) : theme::borderSubtle.withAlpha(0.22f));
         g.drawHorizontalLine(static_cast<int>(std::round(y0 + rowH)), graphArea.getX(), graphArea.getRight());
     }
 
-    // Subtle vertical time ticks every 1 second
-    for (int sec = -4; sec <= 4; ++sec)
+    // Dynamic vertical time grid + bottom time ruler labels
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double rightRel = leftRel + visibleSeconds;
+    const int tickStep = (visibleSeconds > 15.0) ? 2 : 1;
+    const int firstSec = static_cast<int>(std::floor(leftRel / tickStep)) * tickStep;
+    const int lastSec = static_cast<int>(std::ceil(rightRel / tickStep)) * tickStep;
+
+    g.setFont(theme::makeFont(9.5f));
+    for (int sec = firstSec; sec <= lastSec; sec += tickStep)
     {
         if (sec == 0) continue;
         const float x = relSecToX(static_cast<double>(sec), graphArea);
-        g.setColour(theme::borderSubtle.withAlpha(0.22f));
+        if (x < graphArea.getX() || x > graphArea.getRight())
+            continue;
+
+        g.setColour(theme::borderSubtle.withAlpha((sec % 5 == 0) ? 0.38f : 0.20f));
         g.drawVerticalLine(static_cast<int>(std::round(x)), graphArea.getY(), graphArea.getBottom());
+
+        const juce::String lbl = (sec > 0 ? "+" : "") + juce::String(sec) + "s";
+        g.setColour(theme::textMuted.withAlpha(0.75f));
+        g.drawText(lbl, static_cast<int>(x) - 18, static_cast<int>(graphArea.getBottom()) - 15, 36, 13,
+                   juce::Justification::centred);
     }
 
-    // Vocal range boundary lines
+    // Vocal range & passaggio boundary lines
     auto drawMarkerLine = [&](int midi, juce::Colour col, const juce::String& label, bool dashed)
     {
         const float y = midiToY(static_cast<double>(midi), graphArea);
@@ -177,7 +335,7 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
             g.drawHorizontalLine(static_cast<int>(std::round(y)), graphArea.getX(), graphArea.getRight());
         }
 
-        auto tagRect = juce::Rectangle<float>(graphArea.getRight() - 88.0f, y - 16.0f, 82.0f, 15.0f);
+        auto tagRect = juce::Rectangle<float>(graphArea.getRight() - 92.0f, y - 16.0f, 86.0f, 15.0f);
         g.setColour(theme::bgDeep.withAlpha(0.82f));
         g.fillRoundedRectangle(tagRect, 3.0f);
         g.setColour(col.withAlpha(0.95f));
@@ -194,12 +352,22 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
     if (userProfile.passaggio2Midi > userLow && userProfile.passaggio2Midi < userHigh)
         drawMarkerLine(userProfile.passaggio2Midi, theme::passaggioLine, "P2" + u8(" · ") + midiToNoteName(userProfile.passaggio2Midi), true);
 
-    // Playhead ("NOW") vertical line
+    // Playhead ("NOW") vertical line (only when visible inside current horizontal viewport)
     const float nowX = relSecToX(0.0, graphArea);
-    g.setColour(theme::accentCyan.withAlpha(0.12f));
-    g.fillRect(nowX - 2.0f, graphArea.getY(), 4.0f, graphArea.getHeight());
-    g.setColour(theme::accentCyan.withAlpha(0.75f));
-    g.drawVerticalLine(static_cast<int>(std::round(nowX)), graphArea.getY(), graphArea.getBottom());
+    if (nowX >= graphArea.getX() - 4.0f && nowX <= graphArea.getRight() + 4.0f)
+    {
+        g.setColour(theme::accentCyan.withAlpha(0.12f));
+        g.fillRect(nowX - 2.0f, graphArea.getY(), 4.0f, graphArea.getHeight());
+        g.setColour(theme::accentCyan.withAlpha(0.78f));
+        g.drawVerticalLine(static_cast<int>(std::round(nowX)), graphArea.getY(), graphArea.getBottom());
+
+        auto nowPill = juce::Rectangle<float>(nowX - 24.0f, graphArea.getBottom() - 17.0f, 48.0f, 15.0f);
+        g.setColour(theme::accentCyan.withAlpha(0.22f));
+        g.fillRoundedRectangle(nowPill, 3.0f);
+        g.setColour(theme::accentCyan);
+        g.setFont(theme::makeFont(9.5f, true));
+        g.drawText(tr("graph.now"), nowPill.toNearestInt(), juce::Justification::centred);
+    }
 }
 
 void PitchGraphComponent::drawTargets(juce::Graphics& g, juce::Rectangle<float> graphArea) const
@@ -258,16 +426,13 @@ void PitchGraphComponent::drawTargets(juce::Graphics& g, juce::Rectangle<float> 
             const float barH = std::max(10.0f, rowH * 0.72f);
             const auto rect = juce::Rectangle<float>(x0, cy - barH * 0.5f, std::max(6.0f, x1 - x0), barH);
 
-            // Outer target block
             g.setColour((isActiveNow ? theme::accentCyan : theme::accentIndigo).withAlpha(isActiveNow ? 0.30f : 0.20f));
             g.fillRoundedRectangle(rect, 4.0f);
 
-            // Inner +-15 cents sweet band
             const float sweetH = std::max(3.0f, rowH * 0.30f);
             g.setColour(theme::pitchGood.withAlpha(isActiveNow ? 0.28f : 0.14f));
             g.fillRect(rect.getX() + 1.0f, cy - sweetH * 0.5f, std::max(0.0f, rect.getWidth() - 2.0f), sweetH);
 
-            // Center line + crisp border
             g.setColour((isActiveNow ? theme::accentCyan : theme::accentIndigo).withAlpha(0.85f));
             g.drawRoundedRectangle(rect, 4.0f, isActiveNow ? 1.5f : 1.0f);
 
@@ -287,8 +452,8 @@ void PitchGraphComponent::drawPitchTrace(juce::Graphics& g, juce::Rectangle<floa
     if (trace.size() < 2)
         return;
 
-    g.saveState();
-    g.reduceClipRegion(graphArea.toNearestInt());
+    const double leftRel = viewTimeOffsetSec - visibleSeconds * kPlayheadAnchorFrac;
+    const double rightRel = leftRel + visibleSeconds;
 
     for (size_t i = 1; i < trace.size(); ++i)
     {
@@ -297,61 +462,64 @@ void PitchGraphComponent::drawPitchTrace(juce::Graphics& g, juce::Rectangle<floa
         if (!p0.voiced || !p1.voiced)
             continue;
 
-        // Break curve across big time gaps or huge octave leaps
+        const double rel0 = p0.timeSec - latestNowSec;
+        const double rel1 = p1.timeSec - latestNowSec;
+        if (rel1 < leftRel - 0.5 || rel0 > rightRel + 0.5)
+            continue;
+
         if ((p1.timeSec - p0.timeSec) > 0.18 || std::abs(p1.midiNote - p0.midiNote) > 7.0)
             continue;
 
-        const float x0 = relSecToX(p0.timeSec - latestNowSec, graphArea);
-        const float x1 = relSecToX(p1.timeSec - latestNowSec, graphArea);
+        const float x0 = relSecToX(rel0, graphArea);
+        const float x1 = relSecToX(rel1, graphArea);
         const float y0 = midiToY(p0.midiNote, graphArea);
         const float y1 = midiToY(p1.midiNote, graphArea);
 
         const auto col = colorForCentsError(std::abs(p1.centsError), p1.hasTarget);
 
-        // Subtle outer glow
         g.setColour(col.withAlpha(0.24f));
         g.drawLine(x0, y0, x1, y1, 6.5f);
 
-        // Crisp core pitch curve
         g.setColour(col);
         g.drawLine(x0, y0, x1, y1, 2.6f);
     }
 
-    // Live glowing pitch head dot at playhead
     if (latestPitch.voiced)
     {
         const float nowX = relSecToX(0.0, graphArea);
-        const float nowY = midiToY(latestPitch.midiNote, graphArea);
-        const double err = latestSched.hasActiveTarget
-                               ? std::abs((latestPitch.midiNote - latestSched.activeTargetMidi) * 100.0)
-                               : std::abs(latestPitch.centsOff);
-        const auto col = colorForCentsError(err, latestSched.hasActiveTarget);
+        if (nowX >= graphArea.getX() - 12.0f && nowX <= graphArea.getRight() + 12.0f)
+        {
+            const float nowY = midiToY(latestPitch.midiNote, graphArea);
+            const double err = latestSched.hasActiveTarget
+                                   ? std::abs((latestPitch.midiNote - latestSched.activeTargetMidi) * 100.0)
+                                   : std::abs(latestPitch.centsOff);
+            const auto col = colorForCentsError(err, latestSched.hasActiveTarget);
 
-        g.setColour(col.withAlpha(0.32f));
-        g.fillEllipse(nowX - 10.0f, nowY - 10.0f, 20.0f, 20.0f);
-        g.setColour(col);
-        g.fillEllipse(nowX - 5.0f, nowY - 5.0f, 10.0f, 10.0f);
-        g.setColour(juce::Colours::white);
-        g.fillEllipse(nowX - 2.2f, nowY - 2.2f, 4.4f, 4.4f);
+            g.setColour(col.withAlpha(0.32f));
+            g.fillEllipse(nowX - 10.0f, nowY - 10.0f, 20.0f, 20.0f);
+            g.setColour(col);
+            g.fillEllipse(nowX - 5.0f, nowY - 5.0f, 10.0f, 10.0f);
+            g.setColour(juce::Colours::white);
+            g.fillEllipse(nowX - 2.2f, nowY - 2.2f, 4.4f, 4.4f);
+        }
     }
-
-    g.restoreState();
 }
 
 void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<float> graphArea) const
 {
     if (latestSched.mode == PracticeMode::FreeSing)
     {
-        auto pill = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, 380.0f, 32.0f);
+        auto pill = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f,
+                                           std::min(430.0f, graphArea.getWidth() - 28.0f), 32.0f);
         g.setColour(theme::bgPanel.withAlpha(0.84f));
         g.fillRoundedRectangle(pill, 8.0f);
         g.setColour(theme::borderSubtle);
         g.drawRoundedRectangle(pill, 8.0f, 1.0f);
 
         g.setColour(theme::textSecondary);
-        g.setFont(theme::makeFont(12.5f));
+        g.setFont(theme::makeFont(12.0f));
         g.drawText(tr("graph.freeBanner"),
-                   pill.toNearestInt().reduced(10, 0), juce::Justification::centredLeft);
+                   pill.toNearestInt().reduced(10, 0), juce::Justification::centredLeft, true);
         return;
     }
 
@@ -365,7 +533,6 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
 
     auto inner = banner.toNearestInt().reduced(12, 6);
 
-    // Left: Big Syllable Cue badge
     auto cueBox = inner.removeFromLeft(162).toFloat();
     g.setColour(theme::accentIndigo.withAlpha(0.28f));
     g.fillRoundedRectangle(cueBox, 6.0f);
@@ -376,7 +543,6 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
 
     inner.removeFromLeft(12);
 
-    // Top line: Exercise name + Key & Progress
     auto topLine = inner.removeFromTop(22);
     const juce::String progress = tr("graph.key") + " " + midiToNoteName(latestSched.currentRootMidi)
                                   + " (" + juce::String(latestSched.keyIndex + 1) + "/" + juce::String(std::max(1, latestSched.totalKeys)) + ")"
@@ -392,7 +558,6 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
     g.setFont(theme::makeFont(12.0f, true));
     g.drawText(progress, topLine, juce::Justification::centredRight);
 
-    // Bottom line: Technique tip or Completed status
     g.setColour(latestSched.completed ? theme::pitchGood : theme::textSecondary);
     g.setFont(theme::makeFont(12.0f));
     const juce::String subText = latestSched.completed
@@ -406,47 +571,47 @@ void PitchGraphComponent::drawPianoStrip(juce::Graphics& g, juce::Rectangle<floa
     g.setColour(theme::bgPanel);
     g.fillRect(pianoArea);
 
-    const int minMidi = std::max(24, static_cast<int>(std::floor(centerMidi - visibleSemitones * 0.5)) - 1);
-    const int maxMidi = std::min(108, static_cast<int>(std::ceil(centerMidi + visibleSemitones * 0.5)) + 1);
+    const int minMidi = std::max(static_cast<int>(kMinMidi), static_cast<int>(std::floor(centerMidi - visibleSemitones * 0.5)) - 1);
+    const int maxMidi = std::min(static_cast<int>(kMaxMidi), static_cast<int>(std::ceil(centerMidi + visibleSemitones * 0.5)) + 1);
     const float rowH = pianoArea.getHeight() / static_cast<float>(visibleSemitones);
 
-    for (int m = minMidi; m <= maxMidi; ++m)
     {
-        const float cy = midiToY(static_cast<double>(m), pianoArea);
-        const float y0 = cy - rowH * 0.5f;
-        const bool black = isBlackKey(m);
-        const bool isPressed = (m == pressedPianoMidi);
-        const bool isSung = (latestPitch.voiced && latestPitch.nearestMidiNote == m);
-        const bool isTarget = (latestSched.hasActiveTarget && static_cast<int>(std::round(latestSched.activeTargetMidi)) == m);
+        juce::Graphics::ScopedSaveState clipState(g);
+        g.reduceClipRegion(pianoArea.toNearestInt());
 
-        auto keyRect = juce::Rectangle<float>(pianoArea.getX() + 2.0f, y0 + 0.5f, pianoArea.getWidth() - 4.0f, std::max(2.0f, rowH - 1.0f));
-
-        juce::Colour fill = black ? juce::Colour(0xff141926) : juce::Colour(0xffcfd8ea);
-        if (isPressed)
-            fill = theme::accentCyan;
-        else if (isSung)
-            fill = theme::pitchGood;
-        else if (isTarget)
-            fill = theme::accentIndigo.brighter(0.25f);
-
-        if (black)
+        for (int m = minMidi; m <= maxMidi; ++m)
         {
+            const float cy = midiToY(static_cast<double>(m), pianoArea);
+            const float y0 = cy - rowH * 0.5f;
+            const bool black = isBlackKey(m);
+            const bool isPressed = (m == pressedPianoMidi);
+            const bool isSung = (latestPitch.voiced && latestPitch.nearestMidiNote == m);
+            const bool isTarget = (latestSched.hasActiveTarget && static_cast<int>(std::round(latestSched.activeTargetMidi)) == m);
+
+            auto keyRect = juce::Rectangle<float>(pianoArea.getX() + 2.0f, y0 + 0.5f,
+                                                  pianoArea.getWidth() - 4.0f, std::max(2.0f, rowH - 1.0f));
+
+            juce::Colour fill = black ? juce::Colour(0xff141926) : juce::Colour(0xffcfd8ea);
+            if (isPressed)
+                fill = theme::accentCyan;
+            else if (isSung)
+                fill = theme::pitchGood;
+            else if (isTarget)
+                fill = theme::accentIndigo.brighter(0.25f);
+
             g.setColour(fill);
-            g.fillRoundedRectangle(keyRect.withWidth(keyRect.getWidth() * 0.72f), 2.5f);
-        }
-        else
-        {
-            g.setColour(fill);
-            g.fillRoundedRectangle(keyRect, 2.5f);
-        }
+            if (black)
+                g.fillRoundedRectangle(keyRect.withWidth(keyRect.getWidth() * 0.72f), 2.5f);
+            else
+                g.fillRoundedRectangle(keyRect, 2.5f);
 
-        // Label C notes, active root, pressed key, or sung note
-        const bool isC = ((m % 12) == 0);
-        if (isC || isPressed || isSung || (latestSched.mode != PracticeMode::FreeSing && m == latestSched.currentRootMidi))
-        {
-            g.setColour((black && !isPressed && !isSung && !isTarget) ? theme::textSecondary : juce::Colour(0xff0b0f18));
-            g.setFont(theme::makeFont(std::clamp(rowH * 0.58f, 8.5f, 11.5f), isC || isSung));
-            g.drawText(midiToNoteName(m), keyRect.toNearestInt().reduced(4, 0), juce::Justification::centredRight);
+            const bool isC = ((m % 12) == 0);
+            if (isC || isPressed || isSung || (latestSched.mode != PracticeMode::FreeSing && m == latestSched.currentRootMidi))
+            {
+                g.setColour((black && !isPressed && !isSung && !isTarget) ? theme::textSecondary : juce::Colour(0xff0b0f18));
+                g.setFont(theme::makeFont(std::clamp(rowH * 0.58f, 8.5f, 11.5f), isC || isSung));
+                g.drawText(midiToNoteName(m), keyRect.toNearestInt().reduced(4, 0), juce::Justification::centredRight);
+            }
         }
     }
 
@@ -454,10 +619,20 @@ void PitchGraphComponent::drawPianoStrip(juce::Graphics& g, juce::Rectangle<floa
     g.drawVerticalLine(static_cast<int>(pianoArea.getRight()) - 1, pianoArea.getY(), pianoArea.getBottom());
 }
 
+void PitchGraphComponent::mouseMove(const juce::MouseEvent& e)
+{
+    if (getGraphArea().contains(e.position))
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    else if (getPianoArea().contains(e.position))
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    else
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
 void PitchGraphComponent::mouseDown(const juce::MouseEvent& e)
 {
-    auto full = getLocalBounds().toFloat();
-    auto pianoArea = full.removeFromLeft(static_cast<float>(kPianoWidth));
+    const auto pianoArea = getPianoArea();
+    const auto graphArea = getGraphArea();
 
     if (pianoArea.contains(e.position))
     {
@@ -467,24 +642,47 @@ void PitchGraphComponent::mouseDown(const juce::MouseEvent& e)
             onPianoKeyTriggered(midi, true);
         repaint();
     }
+    else if (graphArea.contains(e.position))
+    {
+        isPanning = true;
+        panStartMouse = e.position;
+        panStartCenterMidi = centerMidi;
+        panStartTimeOffset = viewTimeOffsetSec;
+        manualScrollHoldSec = 8.0;
+    }
 }
 
 void PitchGraphComponent::mouseDrag(const juce::MouseEvent& e)
 {
-    if (pressedPianoMidi < 0)
-        return;
-
-    auto full = getLocalBounds().toFloat();
-    auto pianoArea = full.removeFromLeft(static_cast<float>(kPianoWidth));
-    const int midi = yToMidi(e.position.y, pianoArea);
-    if (midi != pressedPianoMidi)
+    if (pressedPianoMidi >= 0)
     {
-        if (onPianoKeyTriggered)
+        const auto pianoArea = getPianoArea();
+        const int midi = yToMidi(e.position.y, pianoArea);
+        if (midi != pressedPianoMidi)
         {
-            onPianoKeyTriggered(pressedPianoMidi, false);
-            onPianoKeyTriggered(midi, true);
+            if (onPianoKeyTriggered)
+            {
+                onPianoKeyTriggered(pressedPianoMidi, false);
+                onPianoKeyTriggered(midi, true);
+            }
+            pressedPianoMidi = midi;
+            repaint();
         }
-        pressedPianoMidi = midi;
+        return;
+    }
+
+    if (isPanning)
+    {
+        const auto graphArea = getGraphArea();
+        const float dx = e.position.x - panStartMouse.x;
+        const float dy = e.position.y - panStartMouse.y;
+
+        viewTimeOffsetSec = panStartTimeOffset - (static_cast<double>(dx) / std::max(1.0f, graphArea.getWidth())) * visibleSeconds;
+        centerMidi = panStartCenterMidi + (static_cast<double>(dy) / std::max(1.0f, graphArea.getHeight())) * visibleSemitones;
+        manualScrollHoldSec = 8.0;
+
+        clampViewport();
+        syncScrollBars();
         repaint();
     }
 }
@@ -498,19 +696,49 @@ void PitchGraphComponent::mouseUp(const juce::MouseEvent&)
         pressedPianoMidi = -1;
         repaint();
     }
+    isPanning = false;
+}
+
+void PitchGraphComponent::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (getGraphArea().contains(e.position))
+        resetToLiveView();
 }
 
 void PitchGraphComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (e.mods.isCtrlDown())
+    // Ctrl + Shift + Wheel or Alt + Wheel -> horizontal time zoom
+    if ((e.mods.isCtrlDown() && e.mods.isShiftDown()) || e.mods.isAltDown())
     {
-        visibleSemitones = std::clamp(visibleSemitones - wheel.deltaY * 6.0, 14.0, 48.0);
+        visibleSeconds = std::clamp(visibleSeconds - wheel.deltaY * 2.4, 3.5, 24.0);
+    }
+    // Ctrl + Wheel -> vertical pitch zoom
+    else if (e.mods.isCtrlDown())
+    {
+        visibleSemitones = std::clamp(visibleSemitones - wheel.deltaY * 6.0, 12.0, 54.0);
+    }
+    // Shift + Wheel -> horizontal time scroll
+    else if (e.mods.isShiftDown())
+    {
+        viewTimeOffsetSec -= wheel.deltaY * (visibleSeconds * 0.22);
     }
     else
     {
-        centerMidi = std::clamp(centerMidi + wheel.deltaY * 4.5, 32.0, 92.0);
-        manualScrollHoldSec = 5.0;
+        // Native 2D trackpad support (deltaX + deltaY simultaneously) and standard vertical wheel
+        if (std::abs(wheel.deltaX) > 1e-4f)
+            viewTimeOffsetSec -= wheel.deltaX * (visibleSeconds * 0.25);
+        if (std::abs(wheel.deltaY) > 1e-4f)
+        {
+            centerMidi += wheel.deltaY * 4.5;
+            manualScrollHoldSec = 6.0;
+        }
     }
+
+    if (std::abs(viewTimeOffsetSec) < 0.08)
+        viewTimeOffsetSec = 0.0;
+
+    clampViewport();
+    syncScrollBars();
     repaint();
 }
 

@@ -49,16 +49,18 @@ const std::unordered_map<std::string, BilingualEntry>& getDictionary()
             "Free Sing Mode\n\n"
             "• Sing freely and inspect your continuous pitch curve, vibrato, and tuning accuracy.\n\n"
             "• Click or drag the piano strip on the left to play instant reference notes.\n\n"
-            "• Use mouse wheel to scroll range, Ctrl+Wheel to zoom.",
+            "• Drag the canvas or use scrollbars/wheel (Shift+Wheel for horizontal, Ctrl+Wheel to zoom) to scroll in any direction.",
             "Modo Canto Livre\n\n"
             "• Cante livremente e acompanhe sua curva de afinação, vibrato e estabilidade em tempo real.\n\n"
             "• Clique ou arraste o teclado à esquerda para ouvir notas de referência.\n\n"
-            "• Use a roda do mouse para rolar a extensão e Ctrl+Roda para dar zoom."
+            "• Arraste o gráfico ou use as barras/roda do mouse (Shift+Roda na horizontal, Ctrl+Roda para zoom) para rolar em qualquer direção."
         } },
 
         // PitchGraphComponent
-        { "graph.freeBanner",       { "Free Practice  ·  Click piano keys on the left for reference",
-                                      "Prática Livre  ·  Clique no piano à esquerda para referência" } },
+        { "graph.freeBanner",       { "Free Practice  ·  Drag canvas to pan  ·  Click piano for reference",
+                                      "Prática Livre  ·  Arraste para mover  ·  Clique no piano para referência" } },
+        { "graph.followLive",       { "Follow Live", "Voltar ao Vivo" } },
+        { "graph.now",              { "NOW", "AGORA" } },
         { "graph.key",              { "Key", "Tom" } },
         { "graph.exShort",          { "Ex", "Ex" } },
         { "graph.sing",             { "Sing", "Cante" } },

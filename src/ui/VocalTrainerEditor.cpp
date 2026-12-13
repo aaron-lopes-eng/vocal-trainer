@@ -172,8 +172,8 @@ void VocalTrainerEditor::applyLanguageChange(Language newPref)
     controlDeck->refreshLanguage();
     controlDeck->syncFromProfile(processor.getLibrary().getProfile());
     exerciseEditor->refreshLanguage();
+    pitchGraph->refreshLanguage();
     reloadActiveSelection();
-    pitchGraph->repaint();
 }
 
 void VocalTrainerEditor::reloadActiveSelection()
@@ -214,7 +214,8 @@ void VocalTrainerEditor::timerCallback()
     }
 
     const PitchResult pitch = pitchDetector.processBlock(rollingRing.data(), rollingRing.size());
-    const SchedulerSnapshot sched = processor.getScheduler().getSnapshot(4.6, 3.8);
+    const auto [pastSec, futureSec] = pitchGraph->getRequiredSnapshotWindow();
+    const SchedulerSnapshot sched = processor.getScheduler().getSnapshot(pastSec, futureSec);
     const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001 - startTimeSeconds;
 
     topBar->updateReadout(pitch,

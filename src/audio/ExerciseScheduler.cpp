@@ -519,12 +519,15 @@ SchedulerSnapshot ExerciseScheduler::getSnapshot(double pastSec, double futureSe
             std::clamp(keyIndex, 0, static_cast<int>(ce.rootSequence.size()) - 1))];
     }
 
-    // Build scrolling target note visuals around playhead (t = 0)
+    // Build scrolling target note visuals covering [-pastSec, +futureSec] around playhead (t = 0)
     const double secPerBeat = 60.0 / std::max(30.0, ce.bpm);
-    const double keyDurSec = ce.totalBeatsPerKey * secPerBeat;
+    const double keyDurSec = std::max(0.25, ce.totalBeatsPerKey * secPerBeat);
     const double currKeyStartRelSec = -beatInKey * secPerBeat;
 
-    for (int offset = -2; offset <= 3; ++offset)
+    const int minOffset = std::max(-32, -static_cast<int>(std::ceil(std::max(0.0, pastSec) / keyDurSec)) - 2);
+    const int maxOffset = std::min(32, static_cast<int>(std::ceil(std::max(0.0, futureSec) / keyDurSec)) + 2);
+
+    for (int offset = minOffset; offset <= maxOffset; ++offset)
     {
         const int kIdx = keyIndex + offset;
         const double kStart = currKeyStartRelSec + static_cast<double>(offset) * keyDurSec;
