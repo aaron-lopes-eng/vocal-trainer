@@ -1,5 +1,6 @@
 #include "RoutineSidebar.h"
 #include "Theme.h"
+#include "../model/Localization.h"
 
 namespace vt
 {
@@ -40,11 +41,6 @@ RoutineSidebar::RoutineSidebar(const PresetLibrary& lib)
     exerciseList.setOutlineThickness(1);
     addAndMakeVisible(exerciseList);
 
-    freeInfoLabel.setText("Free Sing Mode\n\n"
-                          "- Sing freely and inspect your continuous pitch curve, vibrato, and tuning accuracy.\n\n"
-                          "- Click or drag the piano strip on the left to play instant reference notes.\n\n"
-                          "- Use mouse wheel to scroll range, Ctrl+Wheel to zoom.",
-                          juce::dontSendNotification);
     freeInfoLabel.setFont(theme::makeFont(12.5f));
     freeInfoLabel.setColour(juce::Label::textColourId, theme::textSecondary);
     freeInfoLabel.setJustificationType(juce::Justification::topLeft);
@@ -57,7 +53,21 @@ RoutineSidebar::RoutineSidebar(const PresetLibrary& lib)
     };
     addAndMakeVisible(addCustomButton);
 
+    refreshLanguage();
     setTab(Tab::WarmUps, false);
+    refreshFromLibrary();
+}
+
+void RoutineSidebar::refreshLanguage()
+{
+    tabWarmUps.setButtonText(tr("tab.warmups"));
+    tabExercises.setButtonText(tr("tab.exercises"));
+    tabFree.setButtonText(tr("tab.free"));
+    routinesHeader.setText(tr("hdr.warmups"), juce::dontSendNotification);
+    stepsHeader.setText(tr("hdr.routineSteps"), juce::dontSendNotification);
+    exercisesHeader.setText(tr("hdr.allExercises"), juce::dontSendNotification);
+    freeInfoLabel.setText(tr("free.info"), juce::dontSendNotification);
+    addCustomButton.setButtonText(tr("btn.addCustom"));
     refreshFromLibrary();
 }
 
@@ -220,8 +230,7 @@ void RoutineSidebar::RoutineListModel::paintListBoxItem(int row, juce::Graphics&
     g.drawText(r.name, inner.removeFromTop(18), juce::Justification::centredLeft, true);
 
     const double estSec = estimateRoutineDurationSeconds(r, owner.library.getExercises(), owner.library.getProfile());
-    const juce::String meta = "~" + formatDuration(estSec) + "  ·  " + juce::String(r.steps.size()) + " exercises"
-                              + (r.isBuiltIn ? "" : "  ·  Custom");
+    const juce::String meta = Localization::get().formatRoutineMeta(estSec, r.steps.size(), r.isBuiltIn);
     g.setColour(theme::textSecondary);
     g.setFont(theme::makeFont(10.5f));
     g.drawText(meta, inner, juce::Justification::centredLeft, true);
@@ -279,7 +288,7 @@ void RoutineSidebar::StepListModel::paintListBoxItem(int row, juce::Graphics& g,
                                                            step.bpmOverride,
                                                            step.rangeTrimLowOverride,
                                                            step.rangeTrimHighOverride);
-        const juce::String sub = ex->syllableCue + "  ·  " + formatDuration(dur);
+        const juce::String sub = ex->syllableCue + u8("  ·  ") + formatDuration(dur);
         g.setColour(isActive ? theme::accentCyan : theme::textMuted);
         g.setFont(theme::makeFont(10.0f));
         g.drawText(sub, inner, juce::Justification::centredLeft, true);
@@ -323,7 +332,8 @@ void RoutineSidebar::ExerciseListModel::paintListBoxItem(int row, juce::Graphics
     g.drawText(ex.name, inner.removeFromTop(17), juce::Justification::centredLeft, true);
 
     const double dur = estimateExerciseDurationSeconds(ex, owner.library.getProfile());
-    const juce::String meta = ex.syllableCue + "  ·  " + formatDuration(dur) + (ex.isBuiltIn ? "" : "  ·  Custom");
+    const juce::String meta = ex.syllableCue + u8("  ·  ") + formatDuration(dur)
+                              + (ex.isBuiltIn ? juce::String() : (u8("  ·  ") + tr("meta.custom")));
     g.setColour(theme::textSecondary);
     g.setFont(theme::makeFont(10.5f));
     g.drawText(meta, inner, juce::Justification::centredLeft, true);

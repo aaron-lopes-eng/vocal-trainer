@@ -14,6 +14,7 @@ public:
     explicit ControlDeck(bool isStandaloneApp);
 
     void syncFromProfile(const UserProfile& profile);
+    void refreshLanguage();
     void updateTransportState(const SchedulerSnapshot& snap);
 
     std::function<void()> onPlayPause;

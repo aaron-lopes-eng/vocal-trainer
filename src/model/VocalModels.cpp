@@ -352,6 +352,7 @@ juce::var profileToVar(const UserProfile& p)
     obj->setProperty("guideVolume", p.guideVolume);
     obj->setProperty("monitorDry", p.monitorDry);
     obj->setProperty("inputChannelMode", static_cast<int>(p.inputChannelMode));
+    obj->setProperty("language", Localization::languageToCode(p.language));
     obj->setProperty("lastSelectedRoutineId", p.lastSelectedRoutineId);
     return juce::var(obj);
 }
@@ -372,6 +373,8 @@ UserProfile profileFromVar(const juce::var& v)
         if (obj->hasProperty("monitorDry")) p.monitorDry = static_cast<bool>(obj->getProperty("monitorDry"));
         if (obj->hasProperty("inputChannelMode"))
             p.inputChannelMode = static_cast<InputChannelMode>(static_cast<int>(obj->getProperty("inputChannelMode")));
+        if (obj->hasProperty("language"))
+            p.language = Localization::languageFromCode(obj->getProperty("language").toString());
         if (obj->hasProperty("lastSelectedRoutineId"))
             p.lastSelectedRoutineId = obj->getProperty("lastSelectedRoutineId").toString();
     }

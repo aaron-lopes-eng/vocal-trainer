@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "Localization.h"
 #include <vector>
 #include <cmath>
 
@@ -109,6 +110,7 @@ struct UserProfile
     float guideVolume = 0.65f;
     bool monitorDry = false;
     InputChannelMode inputChannelMode = InputChannelMode::StereoSum;
+    Language language = Language::Auto;
     juce::String lastSelectedRoutineId = "routine_10min";
 };
 

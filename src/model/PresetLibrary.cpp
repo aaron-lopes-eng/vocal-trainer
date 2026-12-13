@@ -1,4 +1,5 @@
 #include "PresetLibrary.h"
+#include "Localization.h"
 #include <algorithm>
 
 namespace vt
@@ -28,6 +29,39 @@ std::vector<NoteStep> makePattern(std::initializer_list<int> offsets,
     }
     return out;
 }
+
+void applyLocalizedExerciseText(Exercise& ex)
+{
+    if (!ex.isBuiltIn)
+        return;
+
+    const auto nameKey = "ex." + ex.id + ".name";
+    const auto cueKey  = "ex." + ex.id + ".cue";
+    const auto tipKey  = "ex." + ex.id + ".tip";
+
+    const auto locName = tr(nameKey.toRawUTF8());
+    const auto locCue  = tr(cueKey.toRawUTF8());
+    const auto locTip  = tr(tipKey.toRawUTF8());
+
+    if (locName != nameKey) ex.name = locName;
+    if (locCue  != cueKey)  ex.syllableCue = locCue;
+    if (locTip  != tipKey)  ex.techniqueTip = locTip;
+}
+
+void applyLocalizedRoutineText(Routine& r)
+{
+    if (!r.isBuiltIn)
+        return;
+
+    const auto nameKey = "routine." + r.id + ".name";
+    const auto descKey = "routine." + r.id + ".desc";
+
+    const auto locName = tr(nameKey.toRawUTF8());
+    const auto locDesc = tr(descKey.toRawUTF8());
+
+    if (locName != nameKey) r.name = locName;
+    if (locDesc != descKey) r.description = locDesc;
+}
 } // namespace
 
 PresetLibrary::PresetLibrary()
@@ -51,9 +85,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_hum_5tone";
-        ex.name = "Gentle Hum (5-Tone)";
-        ex.syllableCue = "Hum (Mmm)";
-        ex.techniqueTip = "Keep lips lightly closed, jaw relaxed, feel gentle buzz in the mask.";
         ex.notes = makePattern({ 0, 2, 4, 5, 7, 5, 4, 2, 0 }, 0.5, 1.0);
         ex.defaultBpm = 104.0;
         ex.rangeTrimLow = 2;
@@ -66,9 +97,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_hum_to_ah";
-        ex.name = "Hum to Vowel (Mmm-Ah)";
-        ex.syllableCue = "Mmm -> Ah";
-        ex.techniqueTip = "Start on a resonant hum, then drop your jaw smoothly into an open 'Ah'.";
         ex.notes = makePattern({ 0, 2, 4, 5, 7, 5, 4, 2, 0 }, 0.5, 1.0);
         ex.defaultBpm = 98.0;
         ex.rangeTrimLow = 2;
@@ -81,9 +109,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_lip_trill_5tone";
-        ex.name = "Lip Trill (5-Tone)";
-        ex.syllableCue = "Lip Trill (Brr)";
-        ex.techniqueTip = "Steady, balanced airflow—keep cheeks soft and avoid pushing volume.";
         ex.notes = makePattern({ 0, 2, 4, 5, 7, 5, 4, 2, 0 }, 0.5, 1.0);
         ex.defaultBpm = 110.0;
         ex.rangeTrimLow = 1;
@@ -96,9 +121,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_lip_trill_octave";
-        ex.name = "Lip Trill (Octave Arpeggio)";
-        ex.syllableCue = "Lip Trill (Brr)";
-        ex.techniqueTip = "Glide smoothly across your bridge without adding throat squeeze.";
         ex.notes = makePattern({ 0, 4, 7, 12, 7, 4, 0 }, 0.5, 1.0);
         ex.defaultBpm = 102.0;
         ex.rangeTrimLow = 0;
@@ -111,9 +133,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_yah_desc";
-        ex.name = "Descending 'Yah' Scale";
-        ex.syllableCue = "Yah";
-        ex.techniqueTip = "Start light on the top note, release jaw tension as you descend.";
         ex.notes = makePattern({ 7, 5, 4, 2, 0 }, 0.5, 1.0);
         ex.defaultBpm = 94.0;
         ex.rangeTrimLow = 1;
@@ -126,9 +145,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_mum_octave";
-        ex.name = "'Mum' Resonance (Octave)";
-        ex.syllableCue = "Mum";
-        ex.techniqueTip = "Keep the 'M' forward on the lips, drop jaw loosely into a relaxed 'uh'.";
         ex.notes = makePattern({ 0, 4, 7, 12, 7, 4, 0 }, 0.5, 1.0);
         ex.defaultBpm = 98.0;
         ex.rangeTrimLow = 0;
@@ -141,9 +157,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_goog_bridge";
-        ex.name = "'Goog' Bridge Arpeggio";
-        ex.syllableCue = "Goog";
-        ex.techniqueTip = "Firm, clean 'G' onset; lift soft palate and let chest blend into mix.";
         ex.notes = makePattern({ 0, 4, 7, 12, 16, 12, 7, 4, 0 }, 0.5, 1.0);
         ex.defaultBpm = 98.0;
         ex.rangeTrimLow = 0;
@@ -156,9 +169,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_ah_open_5tone";
-        ex.name = "Open Vowel 'Ah / Eh' (5-Tone)";
-        ex.syllableCue = "Ah / Eh";
-        ex.techniqueTip = "Tall, open vocal tract—keep intonation centered without spreading wide.";
         ex.notes = makePattern({ 0, 2, 4, 5, 7, 5, 4, 2, 0 }, 0.5, 1.0);
         ex.defaultBpm = 102.0;
         ex.rangeTrimLow = 1;
@@ -171,9 +181,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_gee_nay_agility";
-        ex.name = "'Gee / Nay' Agility Scale";
-        ex.syllableCue = "Gee / Nay";
-        ex.techniqueTip = "Crisp vocal fold closure; stay light and articulate every pitch cleanly.";
         ex.notes = makePattern({ 0, 2, 4, 5, 7, 5, 4, 2, 4, 5, 7, 5, 4, 2, 0 }, 0.375, 1.0);
         ex.defaultBpm = 118.0;
         ex.rangeTrimLow = 2;
@@ -186,9 +193,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_octave_siren";
-        ex.name = "Octave Siren (Glide)";
-        ex.syllableCue = "Ooh / Ng (Slide)";
-        ex.techniqueTip = "Slide continuously between root and octave—iron out any register flip.";
         ex.notes = {
             { 0,  1.0, true, false },
             { 12, 2.0, true, false },
@@ -205,9 +209,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_staccato_ha";
-        ex.name = "Staccato 'Ha' Precision";
-        ex.syllableCue = "Ha - Ha - Ha";
-        ex.techniqueTip = "Bounce from the diaphragm with clean, instant pitch accuracy on each note.";
         ex.notes = makePattern({ 0, 4, 7, 12, 7, 4, 0 }, 0.5, 1.0, false, true);
         ex.defaultBpm = 104.0;
         ex.rangeTrimLow = 1;
@@ -220,9 +221,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_vowel_sustain";
-        ex.name = "Open Vowel Sustain (5th Hold)";
-        ex.syllableCue = "Ah (Hold 5th)";
-        ex.techniqueTip = "Lock pitch steady in the green zone on the held 5th; let natural vibrato bloom.";
         ex.notes = {
             { 0, 0.5, false, false },
             { 2, 0.5, false, false },
@@ -245,9 +243,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_pitch_hold";
-        ex.name = "Sustained Pitch Hold (Intonation)";
-        ex.syllableCue = "Ooh / Ah";
-        ex.techniqueTip = "Attack cleanly without scooping and hold dead-center for 4 full beats.";
         ex.notes = { { 0, 4.0, false, false } };
         ex.defaultBpm = 80.0;
         ex.rangeTrimLow = 2;
@@ -260,9 +255,6 @@ void PresetLibrary::populateBuiltInDefaults()
     {
         Exercise ex;
         ex.id = "ex_intervals";
-        ex.name = "Interval Accuracy (3rd - 5th - 8th)";
-        ex.syllableCue = "La / Nee";
-        ex.techniqueTip = "Hear each target note mentally before jumping—avoid sliding into the top note.";
         ex.notes = makePattern({ 0, 4, 0, 7, 0, 12, 7, 4, 0 }, 0.75, 1.25);
         ex.defaultBpm = 96.0;
         ex.rangeTrimLow = 0;
@@ -271,16 +263,10 @@ void PresetLibrary::populateBuiltInDefaults()
         exercises.push_back(std::move(ex));
     }
 
-    // ------------------------------------------------------------------
-    // Four Jacobs-style duration-tiered warm-up routines (5 / 10 / 15 / 20m)
-    // ------------------------------------------------------------------
-
-    // 5-Minute Quick Warm-Up
+    // Four Jacobs-style duration-tiered warm-up routines (5 / 10 / 15 / 20 min)
     {
         Routine r;
         r.id = "routine_5min";
-        r.name = "5 Min — Quick Warm-Up";
-        r.description = "Fast progressive wake-up: Hum, Lip Trill, Mum resonance, and open vowel agility.";
         r.isBuiltIn = true;
         r.steps = {
             { "ex_hum_5tone",        112.0, 3, 6 },
@@ -291,12 +277,9 @@ void PresetLibrary::populateBuiltInDefaults()
         routines.push_back(std::move(r));
     }
 
-    // 10-Minute Daily Warm-Up (Default — inspired by Jacobs Vocal Academy 10-Min Warm Up)
     {
         Routine r;
         r.id = "routine_10min";
-        r.name = "10 Min — Daily Warm-Up";
-        r.description = "Balanced daily warm-up (default): Hum, Lip Trills, Mum bridge work, open vowels, and agility.";
         r.isBuiltIn = true;
         r.steps = {
             { "ex_hum_5tone",        104.0, 2, 6 },
@@ -309,12 +292,9 @@ void PresetLibrary::populateBuiltInDefaults()
         routines.push_back(std::move(r));
     }
 
-    // 15-Minute Full Warm-Up
     {
         Routine r;
         r.id = "routine_15min";
-        r.name = "15 Min — Full Warm-Up";
-        r.description = "Comprehensive warm-up adding Hum-to-Vowel, descending 'Yah', and 'Goog' bridge arpeggios.";
         r.isBuiltIn = true;
         r.steps = {
             { "ex_hum_5tone",        104.0, 2, 6 },
@@ -330,12 +310,9 @@ void PresetLibrary::populateBuiltInDefaults()
         routines.push_back(std::move(r));
     }
 
-    // 20-Minute Extended Warm-Up
     {
         Routine r;
         r.id = "routine_20min";
-        r.name = "20 Min — Extended Warm-Up";
-        r.description = "Full vocal conditioning with sirens, staccato precision, and sustained vowel stability.";
         r.isBuiltIn = true;
         r.steps = {
             { "ex_hum_5tone",        102.0, 2, 6 },
@@ -353,6 +330,16 @@ void PresetLibrary::populateBuiltInDefaults()
         };
         routines.push_back(std::move(r));
     }
+
+    refreshBuiltInLocalization();
+}
+
+void PresetLibrary::refreshBuiltInLocalization()
+{
+    for (auto& ex : exercises)
+        applyLocalizedExerciseText(ex);
+    for (auto& r : routines)
+        applyLocalizedRoutineText(r);
 }
 
 void PresetLibrary::ensureBuiltInsPresent()
@@ -384,6 +371,8 @@ bool PresetLibrary::loadFromFile(const juce::File& file)
     if (root->hasProperty("profile"))
         profile = profileFromVar(root->getProperty("profile"));
 
+    Localization::get().setLanguagePreference(profile.language);
+
     if (auto* exArr = root->getProperty("exercises").getArray())
     {
         exercises.clear();
@@ -407,6 +396,7 @@ bool PresetLibrary::loadFromFile(const juce::File& file)
     }
 
     ensureBuiltInsPresent();
+    refreshBuiltInLocalization();
     return true;
 }
 
@@ -481,7 +471,6 @@ bool PresetLibrary::deleteExercise(const juce::String& id)
         return false;
 
     exercises.erase(it);
-    // Clean up references in custom routines
     for (auto& r : routines)
     {
         r.steps.erase(std::remove_if(r.steps.begin(), r.steps.end(),

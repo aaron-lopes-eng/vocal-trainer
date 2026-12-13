@@ -26,6 +26,8 @@ endif()
 
 # Core DSP, scheduling, and data models (shared between app/plugin and unit tests)
 add_library(VocalTrainerCore STATIC
+    src/model/Localization.h
+    src/model/Localization.cpp
     src/model/VocalModels.h
     src/model/VocalModels.cpp
     src/model/PresetLibrary.h

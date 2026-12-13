@@ -20,6 +20,7 @@ public:
     bool saveDefault() const;
 
     void populateBuiltInDefaults();
+    void refreshBuiltInLocalization();
 
     const std::vector<Exercise>& getExercises() const noexcept { return exercises; }
     const std::vector<Routine>& getRoutines() const noexcept { return routines; }

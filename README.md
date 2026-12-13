@@ -17,6 +17,8 @@ A native Windows **C++20 + JUCE 8** vocal training application designed for sing
 - **Custom Exercise & Routine Builder:**
   - Create, duplicate, edit, and reorder custom exercises and warm-up routines (e.g., from singing lessons).
   - Saved locally as JSON in `%APPDATA%\VocalTrainer\library.json`.
+- **Multi-Language Support (`en-US` & `pt-BR`):**
+  - Automatically detects your OS language by default (`Auto`) with a live language switcher in the top bar for **English (US)** and **Português (Brasil)**.
 - **Audio Interface & Reaper-Ready Routing:**
   - Select input channel (`L+R`, `Ch 1`, `Ch 2`), input noise gate, piano volume, and dry monitor toggle in standalone mode.
   - When built as a VST3 (`-WithVST3`), passes dry mic audio straight through pre-FX to downstream plugins (e.g., Neural DSP Mantra, iZotope Nectar).

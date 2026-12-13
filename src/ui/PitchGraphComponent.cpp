@@ -1,5 +1,6 @@
 #include "PitchGraphComponent.h"
 #include "Theme.h"
+#include "../model/Localization.h"
 #include <algorithm>
 #include <cmath>
 
@@ -184,14 +185,14 @@ void PitchGraphComponent::drawGridAndMarkers(juce::Graphics& g, juce::Rectangle<
         g.drawText(label, tagRect.toNearestInt(), juce::Justification::centred);
     };
 
-    drawMarkerLine(userLow, theme::accentCyan.withAlpha(0.55f), "LOW · " + midiToNoteName(userLow), false);
-    drawMarkerLine(userHigh, theme::accentCyan.withAlpha(0.55f), "HIGH · " + midiToNoteName(userHigh), false);
+    drawMarkerLine(userLow, theme::accentCyan.withAlpha(0.55f), tr("graph.low") + u8(" · ") + midiToNoteName(userLow), false);
+    drawMarkerLine(userHigh, theme::accentCyan.withAlpha(0.55f), tr("graph.high") + u8(" · ") + midiToNoteName(userHigh), false);
 
     if (userProfile.passaggio1Midi > userLow && userProfile.passaggio1Midi < userHigh)
-        drawMarkerLine(userProfile.passaggio1Midi, theme::passaggioLine, "P1 · " + midiToNoteName(userProfile.passaggio1Midi), true);
+        drawMarkerLine(userProfile.passaggio1Midi, theme::passaggioLine, "P1" + u8(" · ") + midiToNoteName(userProfile.passaggio1Midi), true);
 
     if (userProfile.passaggio2Midi > userLow && userProfile.passaggio2Midi < userHigh)
-        drawMarkerLine(userProfile.passaggio2Midi, theme::passaggioLine, "P2 · " + midiToNoteName(userProfile.passaggio2Midi), true);
+        drawMarkerLine(userProfile.passaggio2Midi, theme::passaggioLine, "P2" + u8(" · ") + midiToNoteName(userProfile.passaggio2Midi), true);
 
     // Playhead ("NOW") vertical line
     const float nowX = relSecToX(0.0, graphArea);
@@ -226,7 +227,7 @@ void PitchGraphComponent::drawTargets(juce::Graphics& g, juce::Rectangle<float> 
 
             g.setColour(theme::textPrimary.withAlpha(0.85f));
             g.setFont(theme::makeFont(10.5f, true));
-            g.drawText("Key " + midiToNoteName(tv.keyRootMidi), rect.toNearestInt(), juce::Justification::centred);
+            g.drawText(tr("graph.key") + " " + midiToNoteName(tv.keyRootMidi), rect.toNearestInt(), juce::Justification::centred);
             continue;
         }
 
@@ -341,7 +342,7 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
 {
     if (latestSched.mode == PracticeMode::FreeSing)
     {
-        auto pill = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, 340.0f, 32.0f);
+        auto pill = juce::Rectangle<float>(graphArea.getX() + 14.0f, graphArea.getY() + 12.0f, 380.0f, 32.0f);
         g.setColour(theme::bgPanel.withAlpha(0.84f));
         g.fillRoundedRectangle(pill, 8.0f);
         g.setColour(theme::borderSubtle);
@@ -349,7 +350,7 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
 
         g.setColour(theme::textSecondary);
         g.setFont(theme::makeFont(12.5f));
-        g.drawText("Free Practice  ·  Click piano keys on the left for reference",
+        g.drawText(tr("graph.freeBanner"),
                    pill.toNearestInt().reduced(10, 0), juce::Justification::centredLeft);
         return;
     }
@@ -365,22 +366,22 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
     auto inner = banner.toNearestInt().reduced(12, 6);
 
     // Left: Big Syllable Cue badge
-    auto cueBox = inner.removeFromLeft(152).toFloat();
+    auto cueBox = inner.removeFromLeft(162).toFloat();
     g.setColour(theme::accentIndigo.withAlpha(0.28f));
     g.fillRoundedRectangle(cueBox, 6.0f);
     g.setColour(theme::textPrimary);
-    g.setFont(theme::makeFont(15.5f, true));
-    g.drawText(latestSched.syllableCue.isNotEmpty() ? latestSched.syllableCue : "Sing",
+    g.setFont(theme::makeFont(14.5f, true));
+    g.drawText(latestSched.syllableCue.isNotEmpty() ? latestSched.syllableCue : tr("graph.sing"),
                cueBox.toNearestInt().reduced(4, 0), juce::Justification::centred);
 
     inner.removeFromLeft(12);
 
     // Top line: Exercise name + Key & Progress
     auto topLine = inner.removeFromTop(22);
-    const juce::String progress = "Key " + midiToNoteName(latestSched.currentRootMidi)
+    const juce::String progress = tr("graph.key") + " " + midiToNoteName(latestSched.currentRootMidi)
                                   + " (" + juce::String(latestSched.keyIndex + 1) + "/" + juce::String(std::max(1, latestSched.totalKeys)) + ")"
                                   + (latestSched.totalExercises > 1
-                                         ? ("  ·  Ex " + juce::String(latestSched.exerciseIndex + 1) + "/" + juce::String(latestSched.totalExercises))
+                                         ? (u8("  ·  ") + tr("graph.exShort") + " " + juce::String(latestSched.exerciseIndex + 1) + "/" + juce::String(latestSched.totalExercises))
                                          : "");
 
     g.setColour(theme::textPrimary);
@@ -395,7 +396,7 @@ void PitchGraphComponent::drawExerciseBanner(juce::Graphics& g, juce::Rectangle<
     g.setColour(latestSched.completed ? theme::pitchGood : theme::textSecondary);
     g.setFont(theme::makeFont(12.0f));
     const juce::String subText = latestSched.completed
-                                     ? "Routine complete! Press Space to restart or pick another warm-up."
+                                     ? tr("graph.completed")
                                      : latestSched.techniqueTip;
     g.drawText(subText, inner, juce::Justification::centredLeft, true);
 }

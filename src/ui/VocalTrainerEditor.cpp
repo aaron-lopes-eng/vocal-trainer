@@ -33,6 +33,8 @@ VocalTrainerEditor::VocalTrainerEditor(VocalTrainerProcessor& proc)
     // Wire TopMeterBar
     topBar->onAudioSettingsClicked = [this] { openStandaloneAudioSettings(); };
     topBar->onToggleEditorClicked = [this] { toggleCustomEditor(); };
+    topBar->onLanguageChanged = [this](Language newPref) { applyLanguageChange(newPref); };
+    topBar->syncLanguage(processor.getLibrary().getProfile().language);
 
     // Wire PitchGraph interactive piano preview
     pitchGraph->onPianoKeyTriggered = [this](int midiNote, bool isNoteOn)
@@ -157,6 +159,21 @@ void VocalTrainerEditor::openStandaloneAudioSettings()
 {
     if (auto* holder = juce::StandalonePluginHolder::getInstance())
         holder->showAudioSettingsDialog();
+}
+
+void VocalTrainerEditor::applyLanguageChange(Language newPref)
+{
+    processor.getLibrary().getProfile().language = newPref;
+    processor.applyProfileSettings();
+    processor.getLibrary().saveDefault();
+
+    topBar->refreshLanguage();
+    sidebar->refreshLanguage();
+    controlDeck->refreshLanguage();
+    controlDeck->syncFromProfile(processor.getLibrary().getProfile());
+    exerciseEditor->refreshLanguage();
+    reloadActiveSelection();
+    pitchGraph->repaint();
 }
 
 void VocalTrainerEditor::reloadActiveSelection()

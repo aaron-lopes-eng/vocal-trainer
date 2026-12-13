@@ -13,6 +13,7 @@ public:
     explicit ExerciseEditorComponent(PresetLibrary& lib);
 
     void refresh();
+    void refreshLanguage();
 
     std::function<void()> onLibraryChanged;
     std::function<void()> onCloseRequested;

@@ -14,6 +14,7 @@ public:
     explicit RoutineSidebar(const PresetLibrary& lib);
 
     void refreshFromLibrary();
+    void refreshLanguage();
     void updateActiveState(const SchedulerSnapshot& snap);
 
     std::function<void(const juce::String& routineId)> onRoutineSelected;

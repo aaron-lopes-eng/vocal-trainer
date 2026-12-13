@@ -1,5 +1,6 @@
 #include "ControlDeck.h"
 #include "Theme.h"
+#include "../model/Localization.h"
 
 namespace vt
 {
@@ -166,6 +167,50 @@ ControlDeck::ControlDeck(bool isStandaloneApp)
     };
     if (standaloneMode)
         addAndMakeVisible(monitorToggle);
+
+    refreshLanguage();
+}
+
+void ControlDeck::refreshLanguage()
+{
+    updatingProgrammatically = true;
+
+    stopButton.setButtonText(tr("ctrl.stop"));
+    repeatKeyButton.setButtonText(tr("ctrl.repeatKey"));
+    keyDownButton.setButtonText(tr("ctrl.keyDown"));
+    keyUpButton.setButtonText(tr("ctrl.keyUp"));
+    prevExButton.setButtonText(tr("ctrl.prevEx"));
+    nextExButton.setButtonText(tr("ctrl.nextEx"));
+    loopToggle.setButtonText(tr("ctrl.loop"));
+    bpmLabel.setText(tr("ctrl.bpm"), juce::dontSendNotification);
+    voiceLabel.setText(tr("ctrl.voice"), juce::dontSendNotification);
+    rangeLabel.setText(tr("ctrl.range"), juce::dontSendNotification);
+    bridgeLabel.setText(tr("ctrl.bridge"), juce::dontSendNotification);
+    pianoVolLabel.setText(tr("ctrl.piano"), juce::dontSendNotification);
+    gateLabel.setText(tr("ctrl.gate"), juce::dontSendNotification);
+    monitorToggle.setButtonText(tr("ctrl.monitor"));
+
+    const int prevVoiceId = voicePresetBox.getSelectedId();
+    voicePresetBox.clear(juce::dontSendNotification);
+    const auto presets = getVoiceTypePresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        const auto key = "voice." + presets[i].name;
+        voicePresetBox.addItem(tr(key.toRawUTF8()), static_cast<int>(i) + 1);
+    }
+    voicePresetBox.addItem(tr("voice.Custom"), static_cast<int>(presets.size()) + 1);
+    if (prevVoiceId > 0)
+        voicePresetBox.setSelectedId(prevVoiceId, juce::dontSendNotification);
+
+    const int prevInId = std::max(1, inputChanBox.getSelectedId());
+    inputChanBox.clear(juce::dontSendNotification);
+    inputChanBox.addItem(tr("ctrl.inLR"), 1);
+    inputChanBox.addItem(tr("ctrl.inCh1"), 2);
+    inputChanBox.addItem(tr("ctrl.inCh2"), 3);
+    inputChanBox.setSelectedId(prevInId, juce::dontSendNotification);
+
+    updatingProgrammatically = false;
+    repaint();
 }
 
 void ControlDeck::populateNoteBox(juce::ComboBox& box, int minMidi, int maxMidi)
@@ -223,7 +268,7 @@ void ControlDeck::updateTransportState(const SchedulerSnapshot& snap)
     nextExButton.setEnabled(snap.totalExercises > 1);
     loopToggle.setEnabled(snap.mode == PracticeMode::SingleExercise);
 
-    playPauseButton.setButtonText(snap.playing ? "Pause (Space)" : "Play (Space)");
+    playPauseButton.setButtonText(snap.playing ? tr("ctrl.pause") : tr("ctrl.play"));
     playPauseButton.setToggleState(snap.playing, juce::dontSendNotification);
 
     if (hasQueue && !bpmSlider.isMouseButtonDown())
@@ -240,7 +285,7 @@ void ControlDeck::updateTransportState(const SchedulerSnapshot& snap)
     }
     else
     {
-        progressTimeLabel.setText("Free Mode", juce::dontSendNotification);
+        progressTimeLabel.setText(tr("ctrl.freeMode"), juce::dontSendNotification);
     }
 }
 

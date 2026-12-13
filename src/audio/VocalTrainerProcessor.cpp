@@ -36,6 +36,9 @@ VocalTrainerProcessor::~VocalTrainerProcessor()
 void VocalTrainerProcessor::applyProfileSettings()
 {
     const auto& p = library.getProfile();
+    Localization::get().setLanguagePreference(p.language);
+    library.refreshBuiltInLocalization();
+
     const float gainLin = juce::Decibels::decibelsToGain(std::clamp(p.inputGainDb, -24.0f, 24.0f));
     inputGainLinear.store(gainLin, std::memory_order_relaxed);
     guideVolume.store(std::clamp(p.guideVolume, 0.0f, 1.0f), std::memory_order_relaxed);

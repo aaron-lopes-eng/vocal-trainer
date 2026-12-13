@@ -49,6 +49,7 @@ private:
     void toggleCustomEditor();
     void openStandaloneAudioSettings();
     void reloadActiveSelection();
+    void applyLanguageChange(Language newPref);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VocalTrainerEditor)
 };

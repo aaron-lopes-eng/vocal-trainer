@@ -2,6 +2,7 @@
 #include "audio/PianoGuideSynth.h"
 #include "audio/ExerciseScheduler.h"
 #include "model/PresetLibrary.h"
+#include "model/Localization.h"
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -214,6 +215,54 @@ void testSchedulerAndSynth()
           "stepExerciseDelta(+1) jumps to next routine exercise at key 0");
 }
 
+void testLocalizationAndUtf8()
+{
+    auto& loc = vt::Localization::get();
+
+    // 1. Auto resolves to EnUS or PtBR
+    loc.setLanguagePreference(vt::Language::Auto);
+    const auto activeAuto = loc.getActiveLanguage();
+    check(activeAuto == vt::Language::EnUS || activeAuto == vt::Language::PtBR,
+          "Language::Auto resolves cleanly to supported locale (en-US or pt-BR)");
+
+    // 2. en-US em-dash is true Unicode U+2014 (no Latin-1 mojibake 0x00E2)
+    loc.setLanguagePreference(vt::Language::EnUS);
+    vt::PresetLibrary enLib;
+    const auto* r5En = enLib.findRoutine("routine_5min");
+    check(r5En != nullptr && r5En->name.containsChar(0x2014) && !r5En->name.containsChar(0x00E2),
+          "en-US routine name uses true UTF-8 em-dash (U+2014) with zero mojibake");
+
+    // 3. pt-BR strings contain proper Portuguese accented characters (U+00E1, U+00E7, U+00E3, U+00ED)
+    loc.setLanguagePreference(vt::Language::PtBR);
+    enLib.refreshBuiltInLocalization();
+    const auto* r5Pt = enLib.findRoutine("routine_5min");
+    check(r5Pt != nullptr && r5Pt->name.containsChar(0x2014) && r5Pt->name.containsChar(0x00E1)
+              && !r5Pt->name.containsChar(0x00E2),
+          "pt-BR routine name properly encodes 'Rápido' and em-dash with zero mojibake");
+
+    const auto ptExercisesTab = vt::tr("tab.exercises");
+    check(ptExercisesTab.containsChar(0x00ED) && !ptExercisesTab.containsChar(0x00C3),
+          "pt-BR UI translation properly encodes 'Exercícios' in UTF-8");
+
+    // 4. Language preference survives JSON round-trip
+    auto prof = enLib.getProfile();
+    prof.language = vt::Language::PtBR;
+    enLib.setProfile(prof);
+    const auto tmpFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("vocal_trainer_i18n_test.json");
+    check(enLib.saveToFile(tmpFile), "Saves language preference to JSON");
+
+    loc.setLanguagePreference(vt::Language::EnUS);
+    vt::PresetLibrary loaded;
+    check(loaded.loadFromFile(tmpFile) && loaded.getProfile().language == vt::Language::PtBR
+              && loc.getActiveLanguage() == vt::Language::PtBR,
+          "Loading JSON restores pt-BR language preference and localizes built-ins");
+    tmpFile.deleteFile();
+
+    // Restore Auto
+    loc.setLanguagePreference(vt::Language::Auto);
+}
+
 } // namespace
 
 int main()
@@ -221,6 +270,7 @@ int main()
     testPitchDetector();
     testPresetsAndJsonRoundTrip();
     testSchedulerAndSynth();
+    testLocalizationAndUtf8();
 
     if (gFailures == 0)
     {

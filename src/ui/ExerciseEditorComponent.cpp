@@ -1,5 +1,6 @@
 #include "ExerciseEditorComponent.h"
 #include "Theme.h"
+#include "../model/Localization.h"
 #include <algorithm>
 
 namespace vt
@@ -38,9 +39,9 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
     {
         Exercise ex;
         ex.id = PresetLibrary::generateUniqueId("ex_custom");
-        ex.name = "New Lesson Exercise";
+        ex.name = tr("ed.newExDefaultName");
         ex.syllableCue = "La / Ah";
-        ex.techniqueTip = "Enter your teacher's cue here.";
+        ex.techniqueTip = tr("ed.newExDefaultTip");
         ex.notes = { {0, 0.5}, {2, 0.5}, {4, 0.5}, {5, 0.5}, {7, 0.5}, {5, 0.5}, {4, 0.5}, {2, 0.5}, {0, 1.0} };
         ex.defaultBpm = 100.0;
         ex.isBuiltIn = false;
@@ -49,21 +50,21 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
         loadExerciseIntoForm(ex);
         refresh();
         if (onLibraryChanged) onLibraryChanged();
-        setStatus("Created new custom exercise.");
+        setStatus(tr("ed.statusCreatedEx"));
     };
 
     exDupBtn.onClick = [this]
     {
         Exercise copy = editingExercise;
         copy.id = PresetLibrary::generateUniqueId("ex_custom");
-        copy.name = editingExercise.name + " (Copy)";
+        copy.name = editingExercise.name + tr("ed.copySuffix");
         copy.isBuiltIn = false;
         library.upsertExercise(copy);
         library.saveDefault();
         loadExerciseIntoForm(copy);
         refresh();
         if (onLibraryChanged) onLibraryChanged();
-        setStatus("Duplicated exercise.");
+        setStatus(tr("ed.statusDupEx"));
     };
 
     exDelBtn.onClick = [this]
@@ -75,7 +76,7 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
                 loadExerciseIntoForm(library.getExercises().front());
             refresh();
             if (onLibraryChanged) onLibraryChanged();
-            setStatus("Deleted custom exercise.");
+            setStatus(tr("ed.statusDelEx"));
         }
     };
 
@@ -155,8 +156,8 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
     {
         Routine r;
         r.id = PresetLibrary::generateUniqueId("routine_custom");
-        r.name = "My Custom Warm-Up";
-        r.description = "Custom routine from singing lessons.";
+        r.name = tr("ed.newRoutineDefault");
+        r.description = tr("ed.newRoutineDesc");
         r.isBuiltIn = false;
         if (!library.getExercises().empty())
             r.steps.push_back({ library.getExercises().front().id, 0.0, -1, -1 });
@@ -165,21 +166,21 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
         loadRoutineIntoForm(r);
         refresh();
         if (onLibraryChanged) onLibraryChanged();
-        setStatus("Created new custom routine.");
+        setStatus(tr("ed.statusCreatedR"));
     };
 
     rDupBtn.onClick = [this]
     {
         Routine copy = editingRoutine;
         copy.id = PresetLibrary::generateUniqueId("routine_custom");
-        copy.name = editingRoutine.name + " (Copy)";
+        copy.name = editingRoutine.name + tr("ed.copySuffix");
         copy.isBuiltIn = false;
         library.upsertRoutine(copy);
         library.saveDefault();
         loadRoutineIntoForm(copy);
         refresh();
         if (onLibraryChanged) onLibraryChanged();
-        setStatus("Duplicated routine.");
+        setStatus(tr("ed.statusDupR"));
     };
 
     rDelBtn.onClick = [this]
@@ -191,7 +192,7 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
                 loadRoutineIntoForm(library.getRoutines().front());
             refresh();
             if (onLibraryChanged) onLibraryChanged();
-            setStatus("Deleted custom routine.");
+            setStatus(tr("ed.statusDelR"));
         }
     };
 
@@ -276,7 +277,64 @@ ExerciseEditorComponent::ExerciseEditorComponent(PresetLibrary& lib)
     if (!library.getRoutines().empty())
         loadRoutineIntoForm(library.getRoutines().front());
 
+    refreshLanguage();
     setTab(Tab::Exercises);
+    refresh();
+}
+
+void ExerciseEditorComponent::refreshLanguage()
+{
+    tabExercisesBtn.setButtonText(tr("ed.tabExercises"));
+    tabRoutinesBtn.setButtonText(tr("ed.tabRoutines"));
+    closeBtn.setButtonText(tr("ed.done"));
+
+    exNewBtn.setButtonText(tr("ed.new"));
+    exDupBtn.setButtonText(tr("ed.duplicate"));
+    exDelBtn.setButtonText(tr("ed.delete"));
+    exNameLbl.setText(tr("ed.exName"), juce::dontSendNotification);
+    exCueLbl.setText(tr("ed.exCue"), juce::dontSendNotification);
+    exTipLbl.setText(tr("ed.exTip"), juce::dontSendNotification);
+    exPatternLbl.setText(tr("ed.exPattern"), juce::dontSendNotification);
+    preset5ToneBtn.setButtonText(tr("ed.preset5Tone"));
+    presetOctArpBtn.setButtonText(tr("ed.presetOctArp"));
+    presetBridgeArpBtn.setButtonText(tr("ed.preset10thArp"));
+    presetDesc5Btn.setButtonText(tr("ed.presetDesc5"));
+    presetSirenBtn.setButtonText(tr("ed.presetSiren"));
+    presetHoldBtn.setButtonText(tr("ed.presetHold"));
+    exBpmLbl.setText(tr("ed.defaultBpm"), juce::dontSendNotification);
+    exNoteDurLbl.setText(tr("ed.noteBeats"), juce::dontSendNotification);
+    exProgLbl.setText(tr("ed.progression"), juce::dontSendNotification);
+
+    const int prevProg = std::max(1, exProgBox.getSelectedId());
+    exProgBox.clear(juce::dontSendNotification);
+    exProgBox.addItem(tr("ed.progUpDown"), 1);
+    exProgBox.addItem(tr("ed.progAsc"), 2);
+    exProgBox.addItem(tr("ed.progDesc"), 3);
+    exProgBox.addItem(tr("ed.progSingle"), 4);
+    exProgBox.setSelectedId(prevProg, juce::dontSendNotification);
+
+    exTrimLbl.setText(tr("ed.rangeTrim"), juce::dontSendNotification);
+    exChordCueToggle.setButtonText(tr("ed.chordCue"));
+    exGlideToggle.setButtonText(tr("ed.glide"));
+    exStaccatoToggle.setButtonText(tr("ed.staccato"));
+    exSaveBtn.setButtonText(tr("ed.saveExercise"));
+
+    rNewBtn.setButtonText(tr("ed.new"));
+    rDupBtn.setButtonText(tr("ed.duplicate"));
+    rDelBtn.setButtonText(tr("ed.delete"));
+    rNameLbl.setText(tr("ed.rName"), juce::dontSendNotification);
+    rDescLbl.setText(tr("ed.rDesc"), juce::dontSendNotification);
+    rAddStepBtn.setButtonText(tr("ed.addStep"));
+    rMoveUpBtn.setButtonText(tr("ed.moveUp"));
+    rMoveDownBtn.setButtonText(tr("ed.moveDown"));
+    rRemoveStepBtn.setButtonText(tr("ed.remove"));
+    rSaveBtn.setButtonText(tr("ed.saveRoutine"));
+
+    if (const auto* ex = library.findExercise(editingExercise.id))
+        loadExerciseIntoForm(*ex);
+    if (const auto* r = library.findRoutine(editingRoutine.id))
+        loadRoutineIntoForm(*r);
+
     refresh();
 }
 
@@ -409,7 +467,7 @@ void ExerciseEditorComponent::saveExerciseFromForm()
     library.saveDefault();
     refresh();
     if (onLibraryChanged) onLibraryChanged();
-    setStatus("Saved '" + editingExercise.name + "'.");
+    setStatus(tr("ed.statusSavedEx"));
 }
 
 void ExerciseEditorComponent::loadRoutineIntoForm(const Routine& r)
@@ -439,13 +497,14 @@ void ExerciseEditorComponent::saveRoutineFromForm()
     library.saveDefault();
     refresh();
     if (onLibraryChanged) onLibraryChanged();
-    setStatus("Saved routine '" + editingRoutine.name + "'.");
+    setStatus(tr("ed.statusSavedR"));
 }
 
 void ExerciseEditorComponent::updateRoutineDurationBadge()
 {
     const double dur = estimateRoutineDurationSeconds(editingRoutine, library.getExercises(), library.getProfile());
-    rDurationLbl.setText("Estimated Runtime: ~" + formatDuration(dur) + "  (" + juce::String(editingRoutine.steps.size()) + " exercises)",
+    rDurationLbl.setText(tr("ed.estRuntime") + formatDuration(dur) + "  ("
+                             + juce::String(editingRoutine.steps.size()) + " " + tr("meta.exercises") + ")",
                          juce::dontSendNotification);
 }
 
